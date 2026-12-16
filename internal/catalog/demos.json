@@ -1,0 +1,247 @@
+[
+  {
+    "Key": "sun",
+    "Name": "逐日",
+    "Background": "#f7efe1",
+    "Order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "Tracks": [
+      {
+        "Title": "日落之前",
+        "Artist": "南屿",
+        "Seconds": 228,
+        "Asset": "audio/sun-00.mp3"
+      },
+      {
+        "Title": "小岛失眠",
+        "Artist": "南屿",
+        "Seconds": 217,
+        "Asset": "audio/sun-01.mp3"
+      },
+      {
+        "Title": "晚潮来信",
+        "Artist": "南屿",
+        "Seconds": 252,
+        "Asset": "audio/sun-02.mp3"
+      },
+      {
+        "Title": "橘色海面",
+        "Artist": "许岸",
+        "Seconds": 211,
+        "Asset": "audio/sun-03.mp3"
+      },
+      {
+        "Title": "远处的灯",
+        "Artist": "北湾",
+        "Seconds": 243,
+        "Asset": "audio/sun-04.mp3"
+      },
+      {
+        "Title": "蓝色航线",
+        "Artist": "北湾",
+        "Seconds": 260,
+        "Asset": "audio/sun-05.mp3"
+      },
+      {
+        "Title": "海风停了一秒",
+        "Artist": "许岸",
+        "Seconds": 194,
+        "Asset": "audio/sun-06.mp3"
+      },
+      {
+        "Title": "靠岸以后",
+        "Artist": "南屿",
+        "Seconds": 235,
+        "Asset": "audio/sun-07.mp3"
+      }
+    ]
+  },
+  {
+    "Key": "back",
+    "Name": "倒带",
+    "Background": "#f5f4ed",
+    "Order": [
+      0,
+      1,
+      2
+    ],
+    "Tracks": [
+      {
+        "Title": "橘子汽水",
+        "Artist": "林小夏",
+        "Seconds": 202,
+        "Asset": "audio/back-00.mp3"
+      },
+      {
+        "Title": "风的形状",
+        "Artist": "白夜",
+        "Seconds": 229,
+        "Asset": "audio/back-01.mp3"
+      },
+      {
+        "Title": "周末来信",
+        "Artist": "林小夏",
+        "Seconds": 175,
+        "Asset": "audio/back-02.mp3"
+      }
+    ]
+  },
+  {
+    "Key": "orbit",
+    "Name": "星环",
+    "Background": "#0e1920",
+    "Order": [
+      0,
+      1,
+      2
+    ],
+    "Tracks": [
+      {
+        "Title": "Afterglow",
+        "Artist": "Mira Vale",
+        "Seconds": 241,
+        "Asset": "audio/orbit-00.mp3"
+      },
+      {
+        "Title": "Lumen",
+        "Artist": "Oriel",
+        "Seconds": 211,
+        "Asset": "audio/orbit-01.mp3"
+      },
+      {
+        "Title": "Cold Moon",
+        "Artist": "Nola Rae",
+        "Seconds": 282,
+        "Asset": "audio/orbit-02.mp3"
+      }
+    ]
+  },
+  {
+    "Key": "radio",
+    "Name": "调频",
+    "Background": "#202422",
+    "Order": [
+      0,
+      1,
+      2
+    ],
+    "Tracks": [
+      {
+        "Title": "Pacific Drive",
+        "Artist": "Nami Ito",
+        "Seconds": 222,
+        "Asset": "audio/radio-00.mp3"
+      },
+      {
+        "Title": "Velvet Moon",
+        "Artist": "Lin Park",
+        "Seconds": 256,
+        "Asset": "audio/radio-01.mp3"
+      },
+      {
+        "Title": "Slow Orbit",
+        "Artist": "Elio West",
+        "Seconds": 207,
+        "Asset": "audio/radio-02.mp3"
+      }
+    ]
+  },
+  {
+    "Key": "coast",
+    "Name": "海风",
+    "Background": "#fbefd1",
+    "Order": [
+      0,
+      1,
+      2
+    ],
+    "Tracks": [
+      {
+        "Title": "海风来信",
+        "Artist": "小屿",
+        "Seconds": 224,
+        "Asset": "audio/cat-00.mp3"
+      },
+      {
+        "Title": "月亮慢慢走",
+        "Artist": "桑野",
+        "Seconds": 256,
+        "Asset": "audio/cat-01.mp3"
+      },
+      {
+        "Title": "橘子汽水",
+        "Artist": "林一舟",
+        "Seconds": 192,
+        "Asset": "audio/cat-02.mp3"
+      }
+    ]
+  },
+  {
+    "Key": "moon",
+    "Name": "月轨",
+    "Background": "#171730",
+    "Order": [
+      1,
+      0,
+      2
+    ],
+    "Tracks": [
+      {
+        "Title": "海风来信",
+        "Artist": "小屿",
+        "Seconds": 224,
+        "Asset": "audio/cat-00.mp3"
+      },
+      {
+        "Title": "月亮慢慢走",
+        "Artist": "桑野",
+        "Seconds": 256,
+        "Asset": "audio/cat-01.mp3"
+      },
+      {
+        "Title": "橘子汽水",
+        "Artist": "林一舟",
+        "Seconds": 192,
+        "Asset": "audio/cat-02.mp3"
+      }
+    ]
+  },
+  {
+    "Key": "catape",
+    "Name": "磁带",
+    "Background": "#f7e9c9",
+    "Order": [
+      2,
+      0,
+      1
+    ],
+    "Tracks": [
+      {
+        "Title": "海风来信",
+        "Artist": "小屿",
+        "Seconds": 224,
+        "Asset": "audio/cat-00.mp3"
+      },
+      {
+        "Title": "月亮慢慢走",
+        "Artist": "桑野",
+        "Seconds": 256,
+        "Asset": "audio/cat-01.mp3"
+      },
+      {
+        "Title": "橘子汽水",
+        "Artist": "林一舟",
+        "Seconds": 192,
+        "Asset": "audio/cat-02.mp3"
+      }
+    ]
+  }
+]

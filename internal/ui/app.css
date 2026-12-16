@@ -1,0 +1,10 @@
+html.clean,html.clean body{background:#22262b;overflow:hidden;overscroll-behavior:none}
+html.clean button{touch-action:manipulation}
+html.clean [data-page=home] .app-status,html.clean .stack-status,html.clean .device:not([data-page=player]) .app-status,html.clean .app-handle{display:none}
+html.clean .device[data-design=sun]{background:#f7efe1}
+html.clean .device::after{
+  content:"本地示例";
+  display:block;position:absolute;z-index:13;color:var(--muted);bottom:2.4%;left:8%;font:9px var(--ui);letter-spacing:.09em;pointer-events:none
+}
+html.clean .device[data-page=player]::after,html.clean .device[data-ext]::after{display:none}
+html.clean .device .return,html.clean .device .player-source,html.clean .device .player-options{min-height:38px}

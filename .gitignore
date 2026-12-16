@@ -32,3 +32,11 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# NSGo local build and signing output.
+.nsgo/
+dist/
+*.apk
+*.aab
+*.jks
+*.keystore

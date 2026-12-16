@@ -1,0 +1,15 @@
+name: Interlude
+id: com.shenjing023.interlude
+version: 0.1.0
+build_number: 1
+icon:
+  png: assets/Icon.png
+launch_screen:
+  background: "#ede7dc"
+android:
+  media_playback: true
+  loopback_cleartext: true
+dev:
+  target: android
+build:
+  targets: [android_arm64]
