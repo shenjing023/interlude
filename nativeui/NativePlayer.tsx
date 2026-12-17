@@ -27,6 +27,8 @@ export function NativePlayer(p:{theme:string;family:string}){
  const k=()=>p.theme;
  const v=computed(()=>readPlayback());
  const color=()=>themeMeta[k()]||themeMeta.sun;
+ const headerInk=()=>k()==="coast"?"#102535":color().fg;
+ const headerAccent=()=>k()==="coast"?"#a73927":color().accent;
  const size=signal<Size>({width:390,height:820});
  const slider=signal(320);
  const preview=signal<number|null>(null);
@@ -144,13 +146,13 @@ export function NativePlayer(p:{theme:string;family:string}){
    onStartShouldSetResponder={()=>gesture===null&&slide===null} onResponderGrant={e=>down(e)}
    onResponderMove={move} onResponderRelease={e=>end(e)} onResponderTerminate={e=>end(e,true)}/>
   <View style={{...row,position:"absolute",top:"3.5%",left:"6%",right:"6%"}}>
-   <Control id="back" label="收起播放器" glyph="down" action={back} tint={color().fg}/>
+   <Control id="back" label="收起播放器" glyph="down" action={back} tint={headerInk()}/>
    <View style={{alignItems:"center",gap:3,pointerEvents:"none"}}>
-    <Text testID="player-theme" style={{color:color().fg,letterSpacing:2.1,fontSize:13,fontWeight:"600"}}>{color().label+" / "+artTitle[k()]}</Text>
-    <Text style={{color:color().fg,opacity:.75,fontSize:9}}>{color().subtitle}</Text>
+    <Text testID="player-theme" style={{color:headerInk(),letterSpacing:2.1,fontSize:13,fontWeight:"600"}}>{color().label+" / "+artTitle[k()]}</Text>
+    <Text style={{color:headerInk(),opacity:.82,fontSize:9}}>{color().subtitle}</Text>
    </View>
    <Control id="like" label={v().track.liked?"取消喜欢":"喜欢此曲"} glyph="heart" action={()=>action("now-like","")}
-    selected={!!v().track.liked} tint={v().track.liked?color().accent:color().fg}/>
+    selected={!!v().track.liked} tint={v().track.liked?headerAccent():headerInk()}/>
   </View>
   <View style={mechanical()
    ?{position:"absolute",top:"15.9%",left:"8.5%",right:"8.5%",gap:4,pointerEvents:"none"}
