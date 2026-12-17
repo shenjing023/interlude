@@ -4,8 +4,10 @@ const api=window.full?.providers;
 if(!api||!window.__INTERLUDE__)return;
 const {btn, row, icon, header, safe, top, subhead, small, fill, sheetTitle}=api;
 const request=(action,v={})=>window.interludeRequest(action,v);
-const providers={netease:'网易云音乐',bilibili:'B 站',youtube:'YouTube'};
-const iconFor={netease:'note-f',bilibili:'links-f',youtube:'links-f'};
+const specifications=window.__INTERLUDE__.sources;
+const providers=Object.fromEntries(specifications.map(p=>[p.id,p]));
+const spec=id=>providers[id];
+const available=p=>!!p&&(!p.capability||!!caps[p.capability]);
 const pages=new Set(['hub','provider-config','cloud','recommend','daily','cloud-list','provider-search','local','local-player','local-extract']);
 let cfg={configured:false,server:''},caps={},result={},query='',source='youtube',auth={},qrc='',busy='',notice='',cloudItem=null;
 let local=[],now=null,deleteID='',poll=null,seekFocused=false,localFault='';
@@ -16,7 +18,7 @@ const message=(text)=>(text?'<p class="p-notice" role="status">'+safe(text)+'</p
 const fullBtn=(name,title,rest='')=>btn(name,safe(title),'class="bigbutton p-primary" '+rest);
 const plain=(name,title,rest='')=>btn(name,safe(title),'class="p-secondary" '+rest);
 const words=(s,n=120)=>String(s||'').slice(0,n);
-const named=(source)=>providers[source]||'';
+const named=(source)=>spec(source)?.label||'';
 const form=(id,name,ph,value='',type='text',max=100)=>{
  return '<form id="'+id+'" class="searchbox">'+icon('searchi')+'<input name="query" type="'+type+'" maxlength="'+max+'" value="'+safe(value)+'" placeholder="'+safe(ph)+'" autocomplete="off" aria-label="'+safe(name)+'"><button type="submit">'+safe(name)+'</button></form>';
 };
@@ -73,7 +75,7 @@ function capabilities(){
 function entered(n,opts={}){
  if(n==='provider-search'){
   searchSerial++;searchLoading=false;
-  if(opts.provider){source=opts.provider;query=words(opts.query,100);}
+  if(spec(opts.provider)){source=opts.provider;query=words(opts.query,100);}
   result={};originResults='';
  }
  if(n==='settings'||n==='plugins'){capabilities().then(()=>{if(route()===n)api.redraw()});return;}
@@ -83,7 +85,7 @@ function entered(n,opts={}){
  if(n==='cloud')loadCloud('netease-my');
  if(n==='recommend')loadCloud('netease-recommend');
  if(n==='daily')loadCloud('netease-daily');
- if(n==='provider-search'&&opts.autosearch&&query&&source!=='bilibili')search(source,query);
+ if(n==='provider-search'&&opts.autosearch&&query&&spec(source)?.search!=='official')search(source,query);
  if(n==='local' || n==='local-player'||n==='local-extract')request('local-list').then(setLocal).then(redraw).catch(e=>{
   notice=report(e);redraw();
  });
@@ -122,30 +124,29 @@ async function loadCloud(action,id=''){
  }});
 }
 async function search(p,term,page=''){
- const seq=++searchSerial,q=words(term,100).trim();
+ const seq=++searchSerial,q=words(term,100).trim(),driver=spec(p);
  source=p;query=q;result={};originResults='';notice='';searchLoading=false;
  const current=()=>seq===searchSerial&&route()==='provider-search'&&source===p;
  if(!q){notice='请输入歌曲或歌手';redraw();return}
- if(p==='bilibili'){originResults=q;redraw();return}
- const action=p==='youtube'?'youtube-search':'netease-search';
+ if(!driver){notice='暂不支持该搜索来源';redraw();return}
+ if(driver.search==='official'){originResults=q;redraw();return}
+ const action=driver.action;
  searchLoading=true;redraw();
  try{
   await capabilities();
   if(!current())return;
-  if(!cfg.configured||(p==='youtube'?!caps.youtubeEnabled:!caps.neteaseEnabled)){
-   throw new Error(p==='youtube'?'YouTube 搜索需要在间奏服务配置 Data API 密钥。也可以粘贴公开视频链接。':'网易云搜索需要已获批的网易云服务和用户授权。');
-  }
+  if(!cfg.configured||!available(driver))throw new Error(driver.searchHelp);
   const r=await request(action,{text:q,page});
   if(!current())return;
   if(!r.ok)throw new Error(r.error||'搜索暂时不可用，请重试');
   const data=r.result||{};
-  result=p==='youtube'?{videos:Array.isArray(data.videos)?data.videos:[],next:data.next}:{tracks:Array.isArray(data.tracks)?data.tracks:[]};
+  result=driver.search==='videos'?{videos:Array.isArray(data.videos)?data.videos:[],next:data.next}:{tracks:Array.isArray(data.tracks)?data.tracks:[]};
   originResults=q;
  }catch(e){if(current())notice=report(e)}
  finally{if(current()){searchLoading=false;redraw()}}
 }
 function makeTabs(active){
- return '<div class="p-tabs" aria-label="选择搜索来源">'+[['demo','本地示例'],...Object.entries(providers)].filter(([k])=>k==='demo'||pref()[k]!==false).map(([k,label])=>btn('prov-tab',safe(label),'data-provider="'+k+'" aria-pressed="'+(k===active)+'"')).join('')+'</div>';
+ return '<div class="p-tabs" aria-label="选择搜索来源">'+[['demo','本地示例'],...specifications.map(p=>[p.id,p.label])].filter(([k])=>k==='demo'||pref()[k]!==false).map(([k,label])=>btn('prov-tab',safe(label),'data-provider="'+k+'" aria-pressed="'+(k===active)+'"')).join('')+'</div>';
 }
 function hub(){
  screen('我的曲库','本地音频与平台歌单分开管理，不把示例当成已连接的来源。',
@@ -165,10 +166,9 @@ function settingsDetails(){
    row('links-f','间奏连接服务',cfg.configured?cfg.server:'未配置，离线功能照常使用',null,'provider-config');
 }
 function sourceSettings(){
- return '<div class="stack-block">'+Object.entries(providers).map(([k,label])=>{
-  const enabled=pref()[k]!==false;
-  const desc=k==='bilibili'?'官方搜索页与可见视频备选':k==='youtube'?(caps.youtubeEnabled?'Data API 搜索已启用':'搜索待配置，支持粘贴公开视频'):(caps.neteaseEnabled?'可发起授权':'开放平台应用未配置');
-  return row(iconFor[k],label,enabled?desc:'已在搜索中隐藏','<span class="pill-switch'+(enabled?' on':'')+'" aria-hidden="true"></span>','prov-enable','data-provider="'+k+'" aria-pressed="'+enabled+'"');
+ return '<div class="stack-block">'+specifications.map(p=>{
+  const k=p.id, enabled=pref()[k]!==false, desc=available(p)?p.ready:p.unavailable;
+  return row(p.icon,p.label,enabled?desc:'已在搜索中隐藏','<span class="pill-switch'+(enabled?' on':'')+'" aria-hidden="true"></span>','prov-enable','data-provider="'+k+'" aria-pressed="'+enabled+'"');
  }).join('')+'<p class="searchhint">视频来源不参与自动换源、音频后台播放或锁屏队列。</p></div>';
 }
 function config(){
@@ -216,7 +216,7 @@ function trackRow(t,i,group){
 }
 function videoRows(videos){
  if(!videos.length)return message('没有找到允许嵌入的音乐视频。');
- return '<div class="p-results" aria-label="YouTube 搜索结果">'+videos.map((v,i)=>{
+ return '<div class="p-results" aria-label="'+safe(named(source))+' 搜索结果">'+videos.map((v,i)=>{
    const art=typeof v.thumbnail==='string'&&v.thumbnail.startsWith('https://i.ytimg.com/')?
     '<img class="p-thumb" alt="" referrerpolicy="no-referrer" src="'+safe(v.thumbnail)+'">':'';
    return '<div class="p-result">'+art+'<div class="p-metadata"><strong>'+safe(v.title)+'</strong>'+small(v.channel)+'<small>YouTube</small></div>'+
@@ -224,15 +224,16 @@ function videoRows(videos){
  }).join('')+'</div>';
 }
 function providerSearch(){
- const label=named(source);
+ const driver=spec(source),label=named(source);
+ if(!driver){screen('按平台搜索','来源未启用',makeTabs(''));return}
  const from='<p class="searchhint">搜索结果与本地示例独立，不会将公开版本标成网易云原版。</p>';
  const formSearch=form('provider-search-form','搜索','歌曲、歌手',query);
- const got=(source==='youtube'?result.videos:result.tracks)||[];
+ const got=(driver.search==='videos'?result.videos:result.tracks)||[];
  let block='';
- if(source==='bilibili'){
+ if(driver.search==='official'){
   block='<p class="p-note">本版不抓取 B 站列表。可以留在间奏里查看 B 站官方搜索页。</p>'+
    (originResults?fullBtn('prov-official','查看 B 站官方搜索页'):'');
- }else if(source==='youtube'){
+ }else if(driver.search==='videos'){
   block='<p class="p-note">来自 YouTube Data API。只展示可见视频备选，不提供纯音频。</p>'+
    (originResults?videoRows(got):'')+
    (result.next?plain('prov-next-results','下一页'):'');
@@ -240,9 +241,9 @@ function providerSearch(){
   block='<p class="p-note">网易云结果仅用于查看目录、歌单与查找其他公开版本。本包不播放未获得流媒体权限的歌曲。</p>'+
    (originResults?got.map((t,i)=>trackRow(t,i,'search')).join('')||message('没有找到结果。'):'');
  }
- if(source!=='netease'){
+ if(driver.videoLink){
   block+='<div class="stack-block">'+subhead('已有视频链接','OFFICIAL VIDEO')+
-    form('video-link-form','打开视频',source==='bilibili'?'BV 号或完整 B 站链接':'YouTube 视频链接或 ID','', 'text',650)+
+    form('video-link-form','打开视频',driver.videoLink,'', 'text',650)+
     '<p class="searchhint">视频在间奏打开，必须显示画面；关闭页面或切后台时停止。</p></div>';
  }
  screen(label+'搜索','搜索来源来自对应平台',makeTabs(source)+formSearch+message(searchLoading?'正在搜索…':notice)+block+from);
@@ -314,12 +315,15 @@ async function navigateAction(a,b){
   cloudItem=cloudItems[i];const back=route();go('cloud-list',{back});await loadCloud('netease-playlist',cloudItem.id);
  }else if(a==='prov-alt'){
   const track=(b.dataset.group==='cloud'?cloudItems:result.tracks||[])[i];
-  if(track)go('provider-search',{provider:pref().youtube!==false?'youtube':'bilibili',query:[track.title,track.artist].filter(Boolean).join(' '),back:route()});
+  const candidates=specifications.filter(x=>x.videoLink&&pref()[x.id]!==false);
+  const driver=candidates.find(x=>x.search==='videos'&&available(x))||candidates.find(x=>x.search==='official')||candidates[0];
+  if(track&&driver)go('provider-search',{provider:driver.id,query:[track.title,track.artist].filter(Boolean).join(' '),back:route()});
+  else if(!driver)api.toast('没有启用视频备选来源');
   capabilities().then(redraw);
  }else if(a==='prov-official'){
   await run('official-search',{provider:source,text:originResults});
  }else if(a==='prov-video'&&result.videos?.[i]){
-  await run('video',{provider:'youtube',text:result.videos[i].id});
+  await run('video',{provider:source,text:result.videos[i].id});
  }else if(a==='prov-next-results'&&result.next){
   search(source,query,result.next);
  }else if(a==='prov-import'){

@@ -6,7 +6,7 @@ if(!boot?.flow||!api)return;
 const {btn,row,icon,header,safe,top,subhead,small,fill,thumb}=api;
 const C=boot.flow;
 const songs=new Map(C.songs.map(x=>[x.id,x]));
-const sources={netease:'网易云音乐',bilibili:'B 站',youtube:'YouTube'};
+const sources=Object.fromEntries(boot.sources.filter(p=>C.songs.some(s=>p.id in s.from)).map(p=>[p.id,p.label]));
 const orders=Object.keys(sources);
 const routes=new Set(['flow-start','flow-login','flow-mine','flow-playlist','flow-recommend','flow-daily','flow-search','flow-source','flow-player','flow-lyrics','flow-queue','flow-likes','flow-plugins']);
 const prefs=window.full.fakePrefs();

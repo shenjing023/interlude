@@ -108,7 +108,7 @@ func (s *server) dispatch(ctx context.Context, id string, m sources.Call) source
 	switch m.Action {
 	case "capabilities":
 		return sources.Reply{OK: true, NetEaseEnabled: s.files != nil, YouTubeEnabled: s.youtube.APIKey != ""}
-	case "youtube-search":
+	case sources.SearchYouTubeAction:
 		if !s.ytLimiter.Allow() {
 			return failure("YouTube 搜索请求过于频繁，请稍候")
 		}
@@ -130,7 +130,7 @@ func (s *server) dispatch(ctx context.Context, id string, m sources.Call) source
 		return s.start(id)
 	}
 	switch m.Action {
-	case "netease-my", "netease-recommend", "netease-daily", "netease-playlist", "netease-search":
+	case "netease-my", "netease-recommend", "netease-daily", "netease-playlist", sources.SearchNetEaseAction:
 		s.mu.Lock()
 		user := s.users[id]
 		if user == nil || user.status != "connected" || time.Now().After(user.expires) {

@@ -164,7 +164,7 @@ func (c CLI) Fetch(ctx context.Context, id string, m sources.Call) (sources.Repl
 			return out, err
 		}
 		out.Tracks = tracks(items)
-	case "netease-search":
+	case sources.SearchNetEaseAction:
 		q, err := sources.Query(m.Query)
 		if err != nil {
 			return out, err

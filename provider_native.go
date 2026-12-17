@@ -239,9 +239,13 @@ func (p *controller) provider(m providerMessage) {
 			}
 			p.reply(m.Request, nil)
 		})
-	case "capabilities", "auth-start", "auth-status", "auth-logout", "netease-my", "netease-recommend", "netease-daily", "netease-playlist", "netease-search", "youtube-search":
+	case "capabilities", "auth-start", "auth-status", "auth-logout", "netease-my", "netease-recommend", "netease-daily", "netease-playlist":
 		p.callProvider(m)
 	default:
+		if sources.IsGatewaySearch(m.Action) {
+			p.callProvider(m)
+			return
+		}
 		p.reply(m.Request, errors.New("不支持此操作"))
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"github.com/shenjing023/interlude/internal/catalog"
 	"github.com/shenjing023/interlude/internal/demoflow"
+	"github.com/shenjing023/interlude/internal/sources"
 	"rsc.io/qr"
 )
 
@@ -45,6 +46,7 @@ type Host struct {
 }
 type boot struct {
 	Style       catalog.Style       `json:"style"`
+	Sources     []sources.Provider  `json:"sources"`
 	Skin        string              `json:"skin"`
 	Token       string              `json:"token"`
 	Durations   []int               `json:"durations"`
@@ -84,7 +86,7 @@ func open(theme catalog.Theme, pref json.RawMessage, resources fs.FS) (*Host, er
 	if code, err := qr.Encode("interlude-demo:offline-approval", qr.M); err == nil {
 		demo.QR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG())
 	}
-	cfg := boot{Style: theme.Key, Skin: string(skin), Token: token, Durations: seconds, Preferences: pref, Flow: demo}
+	cfg := boot{Style: theme.Key, Skin: string(skin), Sources: sources.Providers(), Token: token, Durations: seconds, Preferences: pref, Flow: demo}
 	if resources != nil {
 		cfg.Browser = true
 		cfg.MediaRoot = path + "/demo-audio/"
