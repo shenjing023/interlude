@@ -23,10 +23,17 @@ type Song struct {
 
 var fileID = regexp.MustCompile(`^[a-f0-9]{32}\.(m4a|mp3|wav|flac)$`)
 
+var ErrLibraryReadOnly = errors.New("曲库索引无法读取，原音频仍保留。恢复索引后再导入或修改。")
+
+const maxIndex = 256 << 10
+
 type Library struct {
 	dir   string
+	fault bool
 	Songs []Song
 }
+
+func (l *Library) ReadOnly() bool { return l.fault }
 
 func Open(dir string) (*Library, error) {
 	l := &Library{dir: dir}
@@ -38,11 +45,15 @@ func Open(dir string) (*Library, error) {
 		return l, nil
 	}
 	if err != nil {
-		return l, err
+		l.fault = true
+		return l, ErrLibraryReadOnly
 	}
 	defer f.Close()
-	if err = json.NewDecoder(io.LimitReader(f, 256<<10)).Decode(&l.Songs); err != nil {
-		return l, err
+	data, err := io.ReadAll(io.LimitReader(f, maxIndex+1))
+	if err != nil || len(data) > maxIndex || json.Unmarshal(data, &l.Songs) != nil {
+		l.fault = true
+		l.Songs = nil
+		return l, ErrLibraryReadOnly
 	}
 	var clean []Song
 	for _, s := range l.Songs {
@@ -65,6 +76,9 @@ func (l *Library) Path(s Song) string {
 }
 
 func (l *Library) save() error {
+	if l.ReadOnly() {
+		return ErrLibraryReadOnly
+	}
 	if l.dir == "" {
 		return errors.New("设备未提供应用数据目录")
 	}
@@ -85,6 +99,9 @@ func (l *Library) save() error {
 
 func (l *Library) Import(path, name string, video bool) (Song, error) {
 	var song Song
+	if l.ReadOnly() {
+		return song, ErrLibraryReadOnly
+	}
 	if l.dir == "" {
 		return song, errors.New("无法存储本地媒体")
 	}
@@ -191,6 +208,9 @@ func (l *Library) Get(id string) (Song, bool) {
 }
 
 func (l *Library) Like(id string) error {
+	if l.ReadOnly() {
+		return ErrLibraryReadOnly
+	}
 	for i, s := range l.Songs {
 		if s.ID == id {
 			l.Songs[i].Liked = !s.Liked
@@ -205,6 +225,9 @@ func (l *Library) Like(id string) error {
 }
 
 func (l *Library) Remove(id string) error {
+	if l.ReadOnly() {
+		return ErrLibraryReadOnly
+	}
 	for i, s := range l.Songs {
 		if s.ID == id {
 			old := l.Songs
@@ -222,10 +245,13 @@ func (l *Library) Remove(id string) error {
 
 // Clone is used before moving a single import off the UI thread.
 func (l *Library) Clone() *Library {
-	return &Library{dir: l.dir, Songs: append([]Song(nil), l.Songs...)}
+	return &Library{dir: l.dir, fault: l.fault, Songs: append([]Song(nil), l.Songs...)}
 }
 
 func PublicError(err error) error {
+	if errors.Is(err, ErrLibraryReadOnly) {
+		return ErrLibraryReadOnly
+	}
 	if err == nil {
 		return nil
 	}

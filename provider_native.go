@@ -39,18 +39,19 @@ type providerMessage struct {
 }
 
 type providerAnswer struct {
-	Type       string            `json:"type"`
-	Token      string            `json:"token"`
-	Request    int               `json:"request,omitempty"`
-	OK         bool              `json:"ok"`
-	Error      string            `json:"error,omitempty"`
-	Configured bool              `json:"configured,omitempty"`
-	Server     string            `json:"server,omitempty"`
-	QR         string            `json:"qr,omitempty"`
-	Result     *sources.Reply    `json:"result,omitempty"`
-	Songs      []localmedia.Song `json:"songs,omitempty"`
-	Local      *localPlayback    `json:"local,omitempty"`
-	Demo       *demoPlayback     `json:"demo,omitempty"`
+	Type          string            `json:"type"`
+	Token         string            `json:"token"`
+	Request       int               `json:"request,omitempty"`
+	OK            bool              `json:"ok"`
+	Error         string            `json:"error,omitempty"`
+	Configured    bool              `json:"configured,omitempty"`
+	Server        string            `json:"server,omitempty"`
+	QR            string            `json:"qr,omitempty"`
+	Result        *sources.Reply    `json:"result,omitempty"`
+	LibraryLocked bool              `json:"libraryLocked,omitempty"`
+	Songs         []localmedia.Song `json:"songs,omitempty"`
+	Local         *localPlayback    `json:"local,omitempty"`
+	Demo          *demoPlayback     `json:"demo,omitempty"`
 }
 
 type localPlayback struct {
@@ -131,6 +132,10 @@ func (p *controller) reply(id int, err error) {
 	p.sendProvider(r)
 }
 func (p *controller) libraryAnswer(id int) {
+	if p.local.ReadOnly() {
+		p.sendProvider(providerAnswer{Request: id, Error: localmedia.ErrLibraryReadOnly.Error(), LibraryLocked: true})
+		return
+	}
 	p.sendProvider(providerAnswer{Request: id, OK: true, Songs: p.local.Songs, Local: p.localState()})
 }
 
@@ -337,6 +342,10 @@ func (p *controller) callProvider(m providerMessage) {
 }
 
 func (p *controller) importLocal(m providerMessage) {
+	if p.local.ReadOnly() {
+		p.libraryAnswer(m.Request)
+		return
+	}
 	if p.importBusy {
 		p.reply(m.Request, errors.New("另一个文件正在导入"))
 		return

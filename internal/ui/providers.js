@@ -8,7 +8,7 @@ const providers={netease:'网易云音乐',bilibili:'B 站',youtube:'YouTube'};
 const iconFor={netease:'note-f',bilibili:'links-f',youtube:'links-f'};
 const pages=new Set(['hub','provider-config','cloud','recommend','daily','cloud-list','provider-search','local','local-player','local-extract']);
 let cfg={configured:false,server:''},caps={},result={},query='',source='youtube',auth={},qrc='',busy='',notice='',cloudItem=null;
-let local=[],now=null,deleteID='',poll=null,seekFocused=false;
+let local=[],now=null,deleteID='',poll=null,seekFocused=false,localFault='';
 let cloudItems=[],cloudTitle='',originResults='',requestSerial=0;
 const route=()=>api.which();
 const pref=()=>api.usePrefs();
@@ -24,6 +24,8 @@ function report(err){
  return words(err?.message||err||'暂时无法完成，请再试一次',170);
 }
 function setLocal(r){
+ localFault=r.libraryLocked?report(r.error):'';
+ if(localFault){local=[];now=null;return}
  if(r.ok){local=Array.isArray(r.songs)?r.songs:[];now=r.local||null}
 }
 function screen(title,sub,body){
@@ -81,7 +83,7 @@ function entered(n,opts={}){
  if(n==='recommend')loadCloud('netease-recommend');
  if(n==='daily')loadCloud('netease-daily');
  if(n==='provider-search'&&opts.autosearch&&query&&source!=='bilibili')search(source,query);
- if(n==='local' || n==='local-player')request('local-list').then(setLocal).then(redraw).catch(e=>{
+ if(n==='local' || n==='local-player'||n==='local-extract')request('local-list').then(setLocal).then(redraw).catch(e=>{
   notice=report(e);redraw();
  });
  if(n==='login'){
@@ -240,6 +242,7 @@ function positionLabel(ms) {
  return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
 }
 function localPage(){
+ if(localFault){screen('本地音频','曲库暂不可修改',message(localFault));return}
  const rows='<div class="p-results">'+local.map((s,i)=>'<div class="p-result">'+
    btn('prov-local-play','<span class="p-metadata"><strong>'+safe(s.title)+'</strong>'+small(s.lengthMs?positionLabel(s.lengthMs):'本地音频')+'</span>','class="p-song-click" data-pos="'+i+'"')+
    btn('prov-local-like',icon('heart'),'class="p-icon'+(s.liked?' is-liked':'')+'" aria-label="'+(s.liked?'取消喜欢':'喜欢')+'" data-pos="'+i+'"')+
@@ -251,12 +254,14 @@ function localPage(){
   (local.length?rows:message('还没有导入的音频。支持 MP3、M4A（AAC）、WAV 和 FLAC。')));
 }
 function extractPage(){
+ if(localFault){screen('从视频提取音频','曲库暂不可修改',message(localFault));return}
  screen('从视频提取音频','只处理你选择的本地 MP4 或 MOV；以 M4A 导入。',
   '<form id="extract-form" class="p-form"><label class="p-check"><input type="checkbox" name="allowed" required>我有权处理此视频及其音轨</label>'+
   '<button class="bigbutton p-primary" type="submit" '+(busy?'disabled':'')+'>选择本地视频</button></form>'+
   message(busy?'等待文件或提取中…':notice)+'<p class="searchhint">不支持 YouTube、B 站链接、受保护视频和非 AAC 音轨，上限 350 MB。</p>');
 }
 function localPlayer(){
+ if(localFault){screen('本地正在播放','曲库暂不可修改',message(localFault));return}
  if(!now){screen('正在播放','本地音频',message('请选择一首本地音乐。')+fullBtn('local','返回本地音频'));return}
  const r=now;
  const controls='<div class="p-control">'+btn('prov-local-prev','‹','aria-label="上一首"')+
