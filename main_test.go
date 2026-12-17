@@ -1,3 +1,5 @@
+//go:build !interlude_slim
+
 package main
 
 import (
@@ -29,7 +31,7 @@ func TestNativeTransportPublishesMediaStateWithBundledAudio(t *testing.T) {
 	theme, _ := catalog.ThemeFor(catalog.Sun)
 	var p *controller
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		p = &controller{cx: cx, theme: theme, host: &ui.Host{Token: "fixture"}, order: slices.Clone(theme.Order)}
+		p = &controller{cx: cx, theme: theme, legacyState: legacyState{host: &ui.Host{Token: "fixture"}}, order: slices.Clone(theme.Order)}
 		cx.OnMediaCommand(p.media)
 		return core.View{}
 	}, nsgotest.Environment(core.Environment{OS: core.OSAndroid, Audio: true, NowPlaying: true}))

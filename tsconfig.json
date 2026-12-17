@@ -1,0 +1,1 @@
+{"extends":"./.nsgo/tsconfig.json","include":["nativeui/**/*.ts","nativeui/**/*.tsx"]}

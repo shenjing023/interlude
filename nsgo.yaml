@@ -1,15 +1,36 @@
-name: Interlude
-id: com.shenjing023.interlude
-version: 0.1.0
-build_number: 1
+name: 间奏
+id: com.shenjing023.interlude.native
+version: 0.7.0
+build_number: 9
 icon:
   png: assets/Icon.png
 launch_screen:
-  background: "#ede7dc"
+  background: "#142132"
 android:
   media_playback: true
-  loopback_cleartext: true
+mobile:
+  exclude_resources:
+    # The approved serif font is bundled by the compiled TSX import.
+    - fonts/sun-ink.woff
 dev:
   target: android
 build:
   targets: [android_arm64]
+  release_tags:
+    - interlude_slim
+    - nsgo_noselectionformat
+    - nsgo_notailwind
+    - nsgo_nocustomcursor
+    - nsgo_noshader
+    - nsgo_nogrid
+    - nsgo_noscancode
+    - nsgo_nobuttonbusy
+    - nsgo_nohost
+    - nsgo_noauthsession
+    - nsgo_nospeak
+    - nsgo_nowebview
+    - nsgo_noglass
+plugins:
+  github.com/nsgo-dev/nsgo-tsx/cmd/nsgo-tsx:
+    status_bar:
+      foreground: light

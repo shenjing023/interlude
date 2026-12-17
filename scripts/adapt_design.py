@@ -1,10 +1,14 @@
-"""Prepare the user-approved offline UI archive for the NSGo local host."""
+"""Prepare a standalone legacy gallery for comparison; never regenerate the app shell."""
 from pathlib import Path
 import json,re
 import sys
 
-src=Path(sys.argv[1])
-dst=Path(__file__).resolve().parents[1]/'internal/ui/index.html'
+if len(sys.argv)!=3:
+    raise SystemExit('usage: adapt_design.py ORIGINAL_GALLERY.html STANDALONE_OUTPUT.html')
+src,dst=map(Path,sys.argv[1:])
+production=Path(__file__).resolve().parents[1]/'internal/ui'
+if dst.resolve().is_relative_to(production) or dst.resolve()==src.resolve():
+    raise SystemExit('refusing to overwrite original input or production UI files')
 x=src.read_text(encoding='utf-8')
 match=re.search(r'^const data=(.*);$',x,re.M)
 data=json.loads(match.group(1))
