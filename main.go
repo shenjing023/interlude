@@ -22,7 +22,7 @@ import (
 )
 
 func main() {
-	nsgo.Run(root, nsgo.WindowSize(390, 820))
+	nsgo.Run(pilotRoot, nsgo.WindowSize(390, 844))
 }
 
 func root(cx *core.Scope) core.Node {
@@ -127,6 +127,7 @@ type controller struct {
 	host                               *ui.Host
 	theme                              catalog.Theme
 	view                               core.Ref
+	onState                            func(problem string)
 	player                             *audio.Player
 	path                               string
 	prefs                              state.Local
@@ -387,6 +388,13 @@ func (p *controller) publish() {
 	})
 }
 func (p *controller) send(kind string, force bool, problem string) {
+	if p.onState != nil {
+		if kind == "state" {
+			p.onState(problem)
+			p.lastEvent = time.Now()
+		}
+		return
+	}
 	if !p.uiReady {
 		return
 	}

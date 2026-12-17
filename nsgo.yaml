@@ -1,15 +1,32 @@
-name: Interlude
-id: com.shenjing023.interlude
-version: 0.4.0
-build_number: 4
+name: 间奏·逐日
+id: com.shenjing023.interlude.pilot
+version: 0.5.0
+build_number: 5
 icon:
   png: assets/Icon.png
 launch_screen:
-  background: "#ede7dc"
+  background: "#142132"
 android:
   media_playback: true
-  loopback_cleartext: true
+mobile:
+  exclude_resources:
+    - audio/back-00.mp3
+    - audio/back-01.mp3
+    - audio/back-02.mp3
+    - audio/cat-00.mp3
+    - audio/cat-01.mp3
+    - audio/cat-02.mp3
+    - audio/orbit-00.mp3
+    - audio/orbit-01.mp3
+    - audio/orbit-02.mp3
+    - audio/radio-00.mp3
+    - audio/radio-01.mp3
+    - audio/radio-02.mp3
 dev:
   target: android
 build:
   targets: [android_arm64]
+plugins:
+  github.com/nsgo-dev/nsgo-tsx/cmd/nsgo-tsx:
+    status_bar:
+      foreground: light
