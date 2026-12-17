@@ -26,6 +26,9 @@ var css string
 //go:embed native.js
 var nativeJS string
 
+//go:embed providers.js
+var providersJS string
+
 type Host struct {
 	URL, Origin, Token string
 	server             *http.Server
@@ -37,7 +40,7 @@ type boot struct {
 	Preferences json.RawMessage `json:"preferences"`
 }
 
-const policy = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: 'self'; font-src data:; frame-src 'self' about:; connect-src 'none'; media-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+const policy = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: 'self' https://i.ytimg.com; font-src data:; frame-src 'self' about:; connect-src 'none'; media-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
 
 func Open(theme catalog.Theme, pref json.RawMessage) (*Host, error) {
 	b := make([]byte, 24)
@@ -54,7 +57,7 @@ func Open(theme catalog.Theme, pref json.RawMessage) (*Host, error) {
 		return nil, err
 	}
 	page := strings.Replace(html, "</title>", "</title><script>window.__INTERLUDE__="+string(raw)+";</script><style>"+css+"</style>", 1)
-	page = strings.Replace(page, "</body>", "<script>"+nativeJS+"</script></body>", 1)
+	page = strings.Replace(page, "</body>", "<script>"+nativeJS+"</script><script>"+providersJS+"</script></body>", 1)
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err

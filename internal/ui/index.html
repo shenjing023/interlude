@@ -549,8 +549,11 @@ const pages = [
  ['song','歌曲操作'],['add','添加到歌单'],['create','新建歌单'],['settings','设置与账号'],['plugins','备用来源管理'],['login','网易云授权']
 ];
 const basic=new Set(['home','list','player']), overlay=new Set(['queue','source','blocked','song','add','create','login']);
-const label=Object.fromEntries(pages);
-const routeParent={likes:'home',recent:'home',search:'home',result:'search',empty:'search',lyrics:'player',settings:'home',plugins:'settings'};
+const label=Object.assign(Object.fromEntries(pages),{
+ hub:'我的曲库','provider-config':'连接服务',cloud:'我的网易云歌单',recommend:'推荐歌单',daily:'每日推荐','cloud-list':'歌单详情','provider-search':'按平台搜索',local:'本地音频','local-player':'本地正在播放','local-extract':'本地视频提取'
+});
+const connected=()=>window.interludeSources;
+const routeParent={likes:'home',recent:'home',search:'home',result:'search',empty:'search',lyrics:'player',settings:'home',plugins:'settings',hub:'home','provider-config':'settings',cloud:'hub',recommend:'hub',daily:'hub','cloud-list':'cloud','provider-search':'search',local:'hub','local-player':'local','local-extract':'local'};
 const sheetBase={queue:'player',source:'player',blocked:'player',song:'player',add:'list',create:'list',login:'settings'};
 const shadow=$('#stack'), layer=$('#stack-layer'), box=$('#stack-box'), more=$('#pageall'), catalog=$('#pagecatalog');
 const sourceNames=['B 站','YouTube'];
@@ -614,7 +617,7 @@ function searchPage(mode){
  const found=mode==='result'&&results.length, history=[m.order[0],vipPick(),m.order[2]].filter((n,i,a)=>a.indexOf(n)===i);
  const searchForm='<form id="full-search" class="searchbox">'+icon('searchi')+'<input id="full-q" value="'+safe(searchQ)+'" placeholder="歌曲、歌手" autocomplete="off" aria-label="搜索歌曲或歌手"><button type="submit">搜索</button></form>';
  const empty='<div class="placeholder">'+icon('searchi')+'<strong>没搜到这首歌</strong><p>换个歌名或歌手试试。</p>'+btn('search','清除搜索')+'</div>';
- fillScreen(top('SEARCH / 搜索')+header(mode==='search'?'搜索':'搜索结果')+searchForm+(mode==='search'?subhead('试着搜','SUGGESTED')+'<div class="suggestions">'+history.map(i=>btn('query',safe(songAt(i)[0]),'data-query="'+safe(songAt(i)[0])+'"')).join('')+'</div><p class="searchhint">默认搜索网易云示例曲库。</p>':found?subhead('歌曲','结果 / '+stamp(results.length))+many(results):empty));
+ fillScreen(top('SEARCH / 搜索')+header(mode==='search'?'搜索':'搜索结果')+(connected()?.tabs()||'')+searchForm+(mode==='search'?subhead('试着搜','SUGGESTED')+'<div class="suggestions">'+history.map(i=>btn('query',safe(songAt(i)[0]),'data-query="'+safe(songAt(i)[0])+'"')).join('')+'</div><p class="searchhint">默认搜索本地示例。搜索真实来源请先选择平台。</p>':found?subhead('歌曲','结果 / '+stamp(results.length))+many(results):empty));
  $('#full-search').onsubmit=e=>{e.preventDefault();searchQ=$('#full-q').value.trim();applySearch()};
 }
 function applySearch(){
@@ -641,17 +644,21 @@ function lyrics(){
 }
 function settings(){
  const r=record();
- fillScreen(top('SETTINGS / 间奏')+header('设置与账号','INTERLUDE · 轻量播放器预览')+
+ fillScreen(top('SETTINGS / 间奏')+header('设置与账号','INTERLUDE · 轻量播放器')+
    '<div class="stack-block">'+subhead('账号','ACCOUNT')+
-   row('person-f','网易云音乐',r.linked?'演示账号已连接':'连接后同步我的音乐','<span class="meta">'+(r.linked?'已连接':'未连接')+' ›</span>','login')+
+   (connected()?.settingsDetails()||row('person-f','网易云音乐',r.linked?'演示账号已连接':'连接后同步我的音乐','<span class="meta">'+(r.linked?'已连接':'未连接')+' ›</span>','login'))+
    '</div><div class="stack-block">'+subhead('播放','PLAYER')+
-   row('links-f','备用来源','网易云不可播时可选',null,'plugins')+
+   row('links-f','来源管理','分别管理搜索与视频备选',null,'plugins')+
    row('queue-f','播放顺序',r.shuffle?'随机播放':'列表循环',null,'shuffle')+
    '</div><div class="stack-block">'+subhead('关于','ABOUT')+
-   '<p class="sentence">间奏。简洁听歌，找不到的曲目再换来源。此稿不连接账号或外部平台。</p></div>');
+   '<p class="sentence">间奏。七款界面只改变听歌的样子，不改变你的真实曲库。</p></div>');
 }
 function plugins(){
  const r=record();
+ if(connected()){
+  fillScreen(top('SOURCE / 来源管理')+header('来源管理','来源分开显示。不会用模拟音频代替平台曲目。')+connected().sourceSettings());
+  return;
+ }
  fillScreen(top('SOURCE / 备用来源')+header('备用来源管理','只在网易云当前版本无法播放时使用。')+
   '<div class="stack-block">'+sourceNames.map((x,i)=>row('links-f',x,r.plugins[i]?'可在换源时选择':'不会出现在换源选项中','<span class="pill-switch'+(r.plugins[i]?' on':'')+'" aria-hidden="true"></span>','plugin','data-p="'+i+'" aria-label="'+(r.plugins[i]?'停用':'启用')+x+'" aria-pressed="'+r.plugins[i]+'"')).join('')+
   '<p class="searchhint">这里只演示来源的启停，不会访问平台。</p></div>');
@@ -669,8 +676,8 @@ function pickSheet(mode){
  if(mode==='source')html=sheetTitle('切换来源',headerTxt)+
      (withSource?row('note-f','网易云音乐','同一首歌','<span class="meta">默认</span>','pick-source','data-s="网易云"'):
        '<div class="settings-row" aria-disabled="true">'+icon('note-f')+'<span><strong>网易云音乐</strong>'+small('当前账号不可播')+'</span><span class="meta">'+defaultTag+'</span></div>')+
-     sourceNames.map((x,i)=>r.plugins[i]?row('links-f',x,'同版本候选 · 模拟纯音频','<span class="meta">试播</span>','pick-source','data-s="'+x+'"'):'').join('')+
-     '<p class="plan">播放留在这页，不打开原平台。来源能力均为示意。</p>';
+     sourceNames.map((x,i)=>r.plugins[i]?row('links-f',x,'演示来源 · 播放内置样例','<span class="meta">试播</span>','pick-source','data-s="'+x+'"'):'').join('')+
+     '<p class="plan">此面板只演示换源手势，播放的是内置样例，并非平台原曲。</p>';
  if(mode==='blocked')html=sheetTitle('暂无可用来源',headerTxt)+
      '<p class="detail">网易云需要会员，备用来源没有可用的匹配版本。</p>'+btn('skip','跳过此曲','class="bigbutton"')+
      btn('close','先不播放','class="plus-row"');
@@ -684,7 +691,7 @@ function pickSheet(mode){
  if(mode==='add')html=sheetTitle('添加到歌单',headerTxt)+r.lists.map((x,i)=>row('note-f',x.name,x.ids.length+' 首',null,'addto','data-li="'+i+'"')).join('')+btn('create',icon('plus-f')+'新建歌单','class="plus-row"');
  if(mode==='create')html=sheetTitle('新建歌单','自定义一个歌单名称。')+
      '<form id="create-full"><input id="new-list" name="name" maxlength="24" placeholder="例如：晚点听" aria-label="歌单名称" autocomplete="off"><button type="submit" class="bigbutton">创建</button></form>';
- if(mode==='login')html=sheetTitle('网易云授权',r.linked?'此演示账号已连接。':'连接后可以展示「我的歌单」与收藏。')+
+ if(mode==='login')html=connected()?.login()||sheetTitle('网易云授权',r.linked?'此演示账号已连接。':'连接后可以展示「我的歌单」与收藏。')+
      '<p class="detail">这是授权页预览，不需要真实账号、密码或验证码。</p>'+
      btn('link',r.linked?'断开演示账号':'模拟连接网易云','class="bigbutton"');
  box.innerHTML=html;
@@ -692,6 +699,7 @@ function pickSheet(mode){
  if(mode==='create')$('#create-full').onsubmit=e=>{e.preventDefault();onCreate()};
 }
 function redraw(){
+ if(connected()?.screen(fullRoute))return;
  if(overlay.has(fullRoute)){pickSheet(fullRoute);return}
  if(fullRoute==='search'||fullRoute==='result'||fullRoute==='empty')searchPage(fullRoute);
  if(fullRoute==='likes'||fullRoute==='recent'||fullRoute==='custom')listPage(fullRoute);
@@ -730,7 +738,7 @@ function open(n,opts={}){
   if(was!=='add'&&n==='create')chosen=NaN;
   focused=document.activeElement;
   frame.inert=true;
-  fullRoute=n;redraw();updateLabels();
+  fullRoute=n;redraw();updateLabels();connected()?.entered(n,opts);
   if(!opts.direct)requestAnimationFrame(()=>box.querySelector('.x')?.focus({preventScroll:true}));
   return
  }
@@ -741,7 +749,7 @@ function open(n,opts={}){
  if(opts.direct&&n==='search')searchQ='';
  if(opts.direct&&n==='result')searchQ=songAt(vipPick())[0];
  if(opts.direct&&n==='empty')searchQ='未命中的歌曲';
- redraw();updateLabels();
+ redraw();updateLabels();connected()?.entered(n,opts);
 }
 function quitLayer(){
  layer.hidden=true;frame.inert=false;
@@ -790,6 +798,7 @@ function onCreate(){
 function goCentered(d){const r=record();const q=r.queue.length?r.queue:meta().order;const j=q.indexOf(actual().i);start(q[(j+d+q.length)%q.length]);}
 function control(b){
  const a=b.dataset.full, n=Number(b.dataset.i), r=record();
+ if(connected()?.action(a,b))return;
  if(a==='back'||a==='close'){back();return}
  if(a==='more'){placeSong(actual().i);return}
  if(a==='track'){start(n);return}
@@ -889,7 +898,14 @@ window.full={jump,ready:nativeReady,which:()=>[key,fullRoute],pages,pauseShots:(
     if(switched||Math.abs(old.t-state.position)>.006)n.seek?.(state.position);
     lastMini='';mini();return true;
   },
-  nativeBack:()=>back(),notify:toast};
+  nativeBack:()=>back(),notify:toast,
+  providers:{btn,row,icon,header,safe,top,subhead,small,fill:fillScreen,sheetTitle,
+    usePrefs:()=>ref.connectedPrefs||(ref.connectedPrefs={}),
+    which:()=>fullRoute,open,redraw,toast}};
+if(window.__INTERLUDE__){
+ const hub=$('#home-quick [data-full="my-lists"]');
+ if(hub){hub.dataset.full='hub';hub.lastChild.textContent='我的曲库'}
+}
 const target=location.hash.slice(1).split('/');
 if(label[target[1]]&&!basic.has(target[1]))jump(keys.includes(target[0])?target[0]:'sun',target[1]).catch(()=>null);
 else{fullRoute=device.dataset.page;updateLabels()}

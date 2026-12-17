@@ -2,52 +2,45 @@
 
 从忙碌里抽出一小段时间，听一首歌。
 
-## Android 首版
+## Android 0.2
 
-NSGo 0.6.0 承载 Android 窗口、返回事件、原生音频与系统媒体会话；在 App 内的离线 WebView 保留已确认的七套原版画面和手势，不重新临摹。顶部系统栏由 Android 显示，不需要访问网站。
+保留逐日、倒带、星环、调频、海风、月轨、磁带的原版布局和手势。NSGo 0.6.0 承载 Android 窗口、系统文件选择器、原生音频和媒体会话。每次冷启动随机一款，避免相邻两次重复，切后台返回不换肤。
 
-- 逐日、倒带、星环、调频、海风、月轨、磁带。每次**冷启动**随机选一款，避免相邻两次重复；切后台再回来不重新选。
-- 保留 19 个页面及状态：音乐库、歌单、喜欢、最近播放、搜索/无结果、播放、歌词、队列、换源与不可用状态、歌曲操作、创建/添加歌单、设置、插件、授权示意。
-- 20 首随包的原创合成试听可播放、暂停、换曲和定位，使用同一份原生播放状态。歌单、喜欢、历史和备用来源启停保存在本机应用目录。
-- 网易云、B 站和 YouTube 是**模拟来源**。不登录平台、不抓取或分离第三方音轨，不跳原平台，也不需要账户信息。“会员歌曲”标签演示换源界面，不代表真实平台的播放权限。
+### 可直接试用
+
+- 首页「我的曲库 → 本地音频」：导入 MP3、M4A（未加密 AAC）、WAV、FLAC；或从自己有权处理的本地 MP4/MOV 无损提取 AAC 到 M4A。单文件上限 350 MB，只处理非分片 AAC 文件，不修改原素材、不上传。支持暂停、进度、切曲、喜欢和移除应用内副本。真实本地曲库由七款界面共用。
+- B 站：在应用内打开 B 站官方搜索页，或粘贴完整的 BV 链接。YouTube：可粘贴公开的视频链接。官方播放器只表示**可见视频备选**，不会加入纯音频队列，不会跳原平台 App。内容可能受网络、嵌入及地区限制。
+- 随包 20 首原创示例和原来的 19 个页面/状态保留；旧版 VIP 与换源演示不代表真实平台权利。
+
+### 需要另行配置
+
+- 网易云：间奏开发者先获批开放平台应用，再由用户自行在网易云音乐扫码确认。间奏连接服务用于读取个人歌单、雷达推荐歌单、日推单曲、歌曲搜索及歌单详情；未配真实开发者凭证时，不声称已联通。
+- YouTube 应用内搜索：自部署间奏连接服务并配置官方 Data API v3 密钥，无需 Google 用户账号。合法可见播放器和纯音频是不同功能。
+- 不提供 B 站的原生全站聚合搜索或平台音轨提取；不提取 YouTube 网络音轨，也没有接网易云在线播流。完整证据及已验证范围见[播放源调研](docs/interlude-source-research-2026-12-16.md)。部署见[连接服务](docs/provider-gateway.md)。
 
 ## 构建与运行
 
-需要 Go **1.27.5** 或更高版本（依赖固定在 NSGo **v0.6.0**）。在项目目录：
+需要 Go 1.27.5 或更高版本（NSGo 固定 v0.6.0）：
 
     go test ./...
     go vet ./...
     go tool nsgo build -target android_arm64
 
-APK 在 dist/releases。该包适合 ARM64 Android，使用 NSGo 的项目测试签名，不是商店发布包。
+生成 dist/releases/interlude-0.2.0-android-arm64.apk，为项目测试签名的 ARM64 包，不是商店版。连接已允许 adb 的 ARM64 设备执行 go tool nsgo dev -target android。
 
-连接已启用 USB 调试的 ARM64 手机，安装 Android SDK Platform Tools 并允许 adb 后：
+无 Android 设备时可在本机浏览器查看相同界面：
 
-    adb devices
-    go tool nsgo dev -target android
+    go run ./cmd/preview -style sun
 
-无手机时，可以在本机浏览器看同一个 App 界面（不跑 Android 媒体服务、无真实发声）：
+可选：sun、back、orbit、radio、coast、moon、catape。浏览器不是真实 Android 平台或媒体服务。
 
-    go run ./cmd/preview -style moon
+### 可复现测试
 
-浏览器打开命令输出的本机地址。可选值：sun、back、orbit、radio、coast、moon、catape。
+    python scripts/verify_apk.py dist/releases/interlude-0.2.0-android-arm64.apk
+    go build -o /tmp/interlude-preview ./cmd/preview
+    python scripts/smoke_ui.py /tmp/interlude-preview
+    python scripts/smoke_connected.py /tmp/interlude-preview
 
-## 交付验收边界
-
-- 常规程序测试：主题轮选、本地数据、队列和本地界面入口。
-- 浏览器模拟 390px 触屏：七种原版、19 个页面、JS 到 NSGo 的消息格式与恢复接口。
-- Android 真机仍要验证：安装启动、通知栏播放控制、锁屏续播、耳机拔出和来电中断。配置了媒体会话与前台播放，不等同于这些行为已经实机通过。
-
-resources/audio 内的试听可用 Python 3 与 FFmpeg 重新合成：
-
-    python scripts/generate_audio.py
+浏览器测试需要 Python Playwright 和 Chromium；后者可用 INTERLUDE_CHROMIUM 指定。连接流程使用测试替身，不代表真实第三方接通。真机需另验安装、选择文件、发声、通知/锁屏、耳机与蓝牙，以及关闭或后台时视频停止。可用 Python 3 + FFmpeg 通过 scripts/generate_audio.py 重做内置试听。
 
 [NSGo WebView](https://nsgo.dev/docs/web-views/) · [NSGo Audio](https://nsgo.dev/docs/media/) · [字体许可](docs/THIRD_PARTY_FONTS.md)
-
-测试包的离线检查：
-
-    python scripts/verify_apk.py dist/releases/interlude-0.1.0-android-arm64.apk
-
-代码保留 APK 调试签名策略。安装到各自设备前，请通过正常的 Android 安装提示确认应用名和包名，调试包不用于正式分发。
-
-离线示例保留各原稿的曲目文案与编组，示例收藏和歌单按原稿分组保存。将来接入可授权的真实音乐库时，曲库、收藏和歌单应以独立的歌曲标识建模，不以界面风格分组。

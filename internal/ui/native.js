@@ -10,6 +10,15 @@ const transmit=(type,x={})=>{
  const ns=window.nsgo;
  if(ns&&typeof ns.postMessage==='function')ns.postMessage(JSON.stringify({type,token:boot.token,...x}));
 };
+const pendingProviders=new Map();
+let providerSeq=0;
+window.interludeRequest=(action,payload={})=>new Promise((resolve,reject)=>{
+ if(!confirmed){reject(new Error('此预览没有 Android 服务，请在 App 打开。'));return;}
+ const request=++providerSeq;
+ const timer=setTimeout(()=>{pendingProviders.delete(request);reject(new Error('请求超时，请重试'));},action==='local-import'?360000:17000);
+ pendingProviders.set(request,{resolve,timer});
+ transmit('provider',{provider:{...payload,request,action}});
+});
 const info=()=>window.full.nativeRead();
 const duration=i=>boot.durations[i]||180;
 const snap=(s,now)=>({index:s.index,position:clamp(s.position),playing:s.playing,at:now,back:s.back,queue:JSON.stringify(s.queue)});
@@ -38,6 +47,14 @@ window.addEventListener('message',e=>{
  if(typeof e.data!=='string')return;
  let m;try{m=JSON.parse(e.data)}catch{return}
  if(m.token!==boot.token||!ready)return;
+ if(m.type==='provider'){
+   const h=pendingProviders.get(m.request);
+   if(h){clearTimeout(h.timer);pendingProviders.delete(m.request);h.resolve(m)}
+   return;
+ }
+ if(m.type==='local-state'||m.type==='video-error'){
+   window.dispatchEvent(new CustomEvent('interlude-native',{detail:m}));return;
+ }
  if(m.type==='back'){window.full.nativeBack();setTimeout(()=>capture(true),0);return}
  if(m.type!=='state'||!Number.isInteger(m.index)||m.index<0||m.index>=boot.durations.length)return;
  confirmed=true;
@@ -46,7 +63,7 @@ window.addEventListener('message',e=>{
  if(!critical&&(now-lastTouch<450||m.index!==s.index||m.playing!==s.playing||Math.abs(m.position-s.position)<.04))return;
  guardUntil=now+600;
  if(window.full.nativeApply(m))sent=snap(info(),now);
- if(m.error)window.full.notify('本地示例播放失败');
+ if(m.error)window.full.notify('音频播放失败');
 });
 window.full.ready(key).then(()=>{
  if(ready)return;

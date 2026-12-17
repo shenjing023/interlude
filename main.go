@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"math"
@@ -13,6 +14,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"github.com/shenjing023/interlude/internal/catalog"
+	"github.com/shenjing023/interlude/internal/localmedia"
+	"github.com/shenjing023/interlude/internal/sources"
 	"github.com/shenjing023/interlude/internal/state"
 	"github.com/shenjing023/interlude/internal/ui"
 )
@@ -58,8 +61,13 @@ func root(cx *core.Scope) core.Node {
 		return core.Text{Content: "无法打开本地界面。请重新打开间奏。"}
 	}
 	p := &controller{cx: cx, host: host, theme: theme, path: filename, prefs: s, index: theme.Order[0], order: slices.Clone(theme.Order)}
+	p.initProviders(dir)
 	cx.Cleanup(func() { p.closePlayer(); host.Close() })
 	cx.OnBackPress(func() bool {
+		if p.pane.Get() != nil {
+			p.pane.Set(nil)
+			return true
+		}
 		if !p.uiReady || !p.canBack {
 			return false
 		}
@@ -73,16 +81,21 @@ func root(cx *core.Scope) core.Node {
 			p.send("state", true, "")
 		}
 	})
-	return core.WebView{
-		Source: core.WebSrc(host.URL), Ref: &p.view, Style: core.Style{FlexGrow: 1},
+	return core.View{Style: core.Style{FlexGrow: 1}, Children: []core.Node{core.WebView{
+		Source: core.WebSrc(host.URL), Ref: &p.view, StyleFunc: func() core.Style {
+			if p.pane.Get() != nil {
+				return core.Style{Display: core.DisplayNone}
+			}
+			return core.Style{FlexGrow: 1}
+		},
 		MessageOrigins: []string{host.Origin},
 		OnMessageFrom: func(m core.WebMessage) {
 			if m.Origin == host.Origin {
 				p.receive(m.Data)
 			}
 		},
-		OnError: func(err error) { log.Printf("interlude webview: %v", err) },
-	}
+		OnError: func(_ error) { log.Printf("interlude local webview could not load") },
+	}, core.Dynamic(p.officialPane)}}
 }
 
 type command struct {
@@ -95,6 +108,7 @@ type command struct {
 	CanBack     bool            `json:"canBack"`
 	Queue       []int           `json:"queue"`
 	Preferences json.RawMessage `json:"preferences"`
+	Provider    providerMessage `json:"provider"`
 }
 type response struct {
 	Type     string  `json:"type"`
@@ -121,6 +135,20 @@ type controller struct {
 	startAt                            time.Time
 	uiReady, canBack, playing, session bool
 	gen                                uint64
+	pane                               *core.Signal[*providerPane]
+	connectionFile                     string
+	device                             sources.Device
+	secureStore                        core.Secrets
+	providerCtx                        context.Context
+	cancelProviders                    context.CancelFunc
+	providerGen                        uint64
+	providerJobs                       int
+	authURL                            string
+	authExpires                        time.Time
+	local                              *localmedia.Library
+	localTrack                         localmedia.Song
+	localLength                        time.Duration
+	importBusy                         bool
 }
 
 func (p *controller) receive(raw string) {
@@ -135,6 +163,8 @@ func (p *controller) receive(raw string) {
 		p.send("state", true, "")
 	case "refresh":
 		p.send("state", true, "")
+	case "provider":
+		p.provider(m.Provider)
 	case "preferences":
 		if state.ValidPrefs(m.Preferences) && string(m.Preferences) != string(p.prefs.Prefs) {
 			p.prefs.Prefs = m.Preferences
@@ -150,6 +180,15 @@ func (p *controller) receive(raw string) {
 			return
 		}
 		p.canBack = m.CanBack
+		if p.pane != nil && p.pane.Get() != nil {
+			return
+		}
+		if p.localTrack.ID != "" {
+			if !m.Playing && m.Index == p.index {
+				return
+			}
+			p.stopLocal()
+		}
 		p.order = sanitizeOrder(p.theme, m.Queue)
 		to := time.Duration(float64(track.Duration()) * m.Position)
 		if m.Index != p.index {
@@ -196,7 +235,18 @@ func (p *controller) ensure() {
 	t, _ := p.theme.Track(p.index)
 	p.gen++
 	active := p.gen
-	p.player = audio.NewPlayer(p.cx, audio.Source{URI: "asset:" + t.Asset}, audio.PlayerOptions{
+	uri := "asset:" + t.Asset
+	if p.localTrack.ID != "" {
+		uri = p.local.Path(p.localTrack)
+	}
+	p.player = audio.NewPlayer(p.cx, audio.Source{URI: uri}, audio.PlayerOptions{
+		OnLoad: func(duration time.Duration) {
+			if active == p.gen && p.localTrack.ID != "" && duration > 0 {
+				p.localLength = duration
+				p.publish()
+				p.send("state", true, "")
+			}
+		},
 		AudioSession:     core.AudioSessionPlayback,
 		ProgressInterval: 350 * time.Millisecond,
 		OnProgress: func(pos, _ time.Duration) {
@@ -218,6 +268,11 @@ func (p *controller) ensure() {
 		},
 		OnEnd: func() {
 			if active != p.gen || !p.playing {
+				return
+			}
+			if p.localTrack.ID != "" {
+				p.nextLocal(1)
+				p.send("state", true, "")
 				return
 			}
 			if len(p.order) == 1 {
@@ -245,7 +300,7 @@ func (p *controller) failed(err error) {
 		return
 	}
 	p.playing = false
-	log.Printf("play original demo: %v", err)
+	log.Printf("native playback failed: %T", err)
 	p.publish()
 	p.send("state", true, "media unavailable")
 }
@@ -282,8 +337,7 @@ func (p *controller) set(v bool) {
 	}
 }
 func (p *controller) seek(position time.Duration) {
-	t, _ := p.theme.Track(p.index)
-	p.position = min(max(0, position), t.Duration())
+	p.position = min(max(0, position), p.activeDuration())
 	if p.player != nil {
 		p.player.Seek(p.position)
 	}
@@ -301,6 +355,22 @@ func (p *controller) next(dir int) int {
 	return s[(i+dir+len(s))%len(s)]
 }
 func (p *controller) media(m core.MediaCommand) {
+	if p.pane != nil && p.pane.Get() != nil {
+		return
+	}
+	if p.localTrack.ID != "" {
+		switch m.Kind {
+		case core.MediaStop:
+			p.stopLocal()
+			return
+		case core.MediaNext:
+			p.nextLocal(1)
+			return
+		case core.MediaPrevious:
+			p.nextLocal(-1)
+			return
+		}
+	}
 	switch m.Kind {
 	case core.MediaPlay:
 		p.set(true)
@@ -329,12 +399,16 @@ func (p *controller) publish() {
 		return
 	}
 	t, _ := p.theme.Track(p.index)
+	title, artist, album := t.Title, t.Artist, "间奏 · 本地示例"
+	if p.localTrack.ID != "" {
+		title, artist, album = p.localTrack.Title, "本地媒体", "间奏 · 本地曲库"
+	}
 	rate := float32(0)
 	if p.playing {
 		rate = 1
 	}
 	p.cx.SetNowPlaying(core.NowPlaying{
-		Title: t.Title, Artist: t.Artist, Album: "间奏 · 本地示例", Duration: t.Duration(), Position: p.position, Rate: rate,
+		Title: title, Artist: artist, Album: album, Duration: p.activeDuration(), Position: p.position, Rate: rate,
 		Commands: []core.MediaCommandKind{core.MediaPlay, core.MediaPause, core.MediaTogglePlayPause, core.MediaStop, core.MediaNext, core.MediaPrevious, core.MediaSeek},
 	})
 }
@@ -347,7 +421,19 @@ func (p *controller) send(kind string, force bool, problem string) {
 	if t.Duration() > 0 {
 		pos = min(1, max(0, float64(p.position)/float64(t.Duration())))
 	}
-	raw, _ := json.Marshal(response{Type: kind, Token: p.host.Token, Index: p.index, Position: pos, Playing: p.playing, Force: force, Error: problem})
+	playing := p.playing
+	if p.localTrack.ID != "" {
+		playing = false
+		pos = 0
+		if kind == "state" {
+			p.sendProvider(providerAnswer{Type: "local-state", OK: problem == "", Error: problem, Local: p.localState()})
+			if !force {
+				p.lastEvent = time.Now()
+				return
+			}
+		}
+	}
+	raw, _ := json.Marshal(response{Type: kind, Token: p.host.Token, Index: p.index, Position: pos, Playing: playing, Force: force, Error: problem})
 	p.view.PostMessage(string(raw))
 	p.lastEvent = time.Now()
 }

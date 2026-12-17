@@ -2,7 +2,12 @@ module github.com/shenjing023/interlude
 
 go 1.27.5
 
-require github.com/nsgo-dev/nsgo v0.6.0
+require (
+	github.com/Eyevinn/mp4ff v0.56.0
+	github.com/nsgo-dev/nsgo v0.6.0
+	golang.org/x/time v0.16.0
+	rsc.io/qr v0.2.0
+)
 
 require (
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
@@ -33,9 +38,7 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	golang.org/x/time v0.16.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
-	rsc.io/qr v0.2.0 // indirect
 )
 
 tool github.com/nsgo-dev/nsgo/cmd/nsgo
