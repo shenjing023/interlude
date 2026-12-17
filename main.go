@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	nsgo.Run(pilotRoot, nsgo.WindowSize(390, 844))
+	nsgo.Run(fullRoot, nsgo.WindowSize(390, 844))
 }
 
 type controller struct {
@@ -20,6 +20,8 @@ type controller struct {
 	cx               *core.Scope
 	theme            catalog.Theme
 	onState          func(problem string)
+	nativeItem       *playbackItem
+	nativeAdvance    func(dir int, play, ended bool)
 	player           *audio.Player
 	index            int
 	order            []int
@@ -64,7 +66,13 @@ func (p *controller) ensure() {
 	p.player = audio.NewPlayer(p.cx, audio.Source{URI: p.activeItem().uri}, audio.PlayerOptions{
 		OnLoad: func(duration time.Duration) {
 			if active == p.gen {
-				p.legacyLoaded(duration)
+				if p.nativeItem != nil && duration > 0 {
+					p.nativeItem.duration = duration
+					p.publish()
+					p.send("state", true, "")
+				} else {
+					p.legacyLoaded(duration)
+				}
 			}
 		},
 		AudioSession:     core.AudioSessionPlayback,

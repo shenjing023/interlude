@@ -10,6 +10,9 @@ type playbackItem struct {
 }
 
 func (p *controller) activeItem() playbackItem {
+	if p.nativeItem != nil {
+		return *p.nativeItem
+	}
 	if t, ok := p.legacyPlayback(); ok {
 		return t
 	}
@@ -30,6 +33,10 @@ func nextIndex(current, dir, n int) int {
 }
 func (p *controller) advance(dir int, ended bool) {
 	play := p.playing || ended
+	if p.nativeAdvance != nil {
+		p.nativeAdvance(dir, play, ended)
+		return
+	}
 	if p.legacyAdvance(dir, play, ended) {
 		return
 	}

@@ -1,7 +1,7 @@
-name: 间奏·逐日
-id: com.shenjing023.interlude.pilot
-version: 0.5.1
-build_number: 6
+name: 间奏
+id: com.shenjing023.interlude.native
+version: 0.6.0
+build_number: 7
 icon:
   png: assets/Icon.png
 launch_screen:
@@ -12,20 +12,6 @@ mobile:
   exclude_resources:
     # The approved serif font is bundled by the compiled TSX import.
     - fonts/sun-ink.woff
-    - notices/MP4FF.txt
-    - notices/QR.txt
-    - audio/back-00.mp3
-    - audio/back-01.mp3
-    - audio/back-02.mp3
-    - audio/cat-00.mp3
-    - audio/cat-01.mp3
-    - audio/cat-02.mp3
-    - audio/orbit-00.mp3
-    - audio/orbit-01.mp3
-    - audio/orbit-02.mp3
-    - audio/radio-00.mp3
-    - audio/radio-01.mp3
-    - audio/radio-02.mp3
 dev:
   target: android
 build:
