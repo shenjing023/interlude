@@ -720,7 +720,7 @@ function updateLabels(){
  device.classList.toggle('alternate',fullRoute==='fallback');
  if(overlay.has(fullRoute)||!shadow.hidden)device.dataset.ext=fullRoute;else delete device.dataset.ext;
 }
-function base(n){if(window.__INTERLUDE__)document.activeElement?.blur?.();
+function base(n){connected()?.leave(fullRoute);if(window.__INTERLUDE__)document.activeElement?.blur?.();
  demoFlow()?.leaveVisual();
  shadow.hidden=true;layer.hidden=true;frame.inert=false;
  fullRoute=n;review.show(n);
@@ -735,6 +735,7 @@ function open(n,opts={}){
  }
  const was=fullRoute, isLayer=overlay.has(n), isFull=!isLayer;
  if(isLayer){
+  connected()?.leave(fullRoute);
   if(opts.direct){
    const b=sheetBase[n];
    if(basic.has(b))base(b);

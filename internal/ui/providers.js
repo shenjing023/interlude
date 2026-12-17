@@ -9,7 +9,7 @@ const iconFor={netease:'note-f',bilibili:'links-f',youtube:'links-f'};
 const pages=new Set(['hub','provider-config','cloud','recommend','daily','cloud-list','provider-search','local','local-player','local-extract']);
 let cfg={configured:false,server:''},caps={},result={},query='',source='youtube',auth={},qrc='',busy='',notice='',cloudItem=null;
 let local=[],now=null,deleteID='',poll=null,seekFocused=false,localFault='';
-let cloudItems=[],cloudTitle='',originResults='',requestSerial=0;
+let cloudItems=[],cloudTitle='',originResults='',requestSerial=0,searchSerial=0,searchLoading=false;
 const route=()=>api.which();
 const pref=()=>api.usePrefs();
 const message=(text)=>(text?'<p class="p-notice" role="status">'+safe(text)+'</p>':'');
@@ -71,9 +71,10 @@ function capabilities(){
  return capabilityFetch;
 }
 function entered(n,opts={}){
- if(n==='provider-search'&&opts.provider){
-  source=opts.provider;
-  query=words(opts.query,100);result={};originResults='';
+ if(n==='provider-search'){
+  searchSerial++;searchLoading=false;
+  if(opts.provider){source=opts.provider;query=words(opts.query,100);}
+  result={};originResults='';
  }
  if(n==='settings'||n==='plugins'){capabilities().then(()=>{if(route()===n)api.redraw()});return;}
  if(!pages.has(n)&&n!=='login')return;
@@ -120,19 +121,28 @@ async function loadCloud(action,id=''){
   auth={...auth,authStatus:z.authStatus||auth.authStatus};
  }});
 }
-function search(p,term,page=''){
- source=p;query=words(term,100).trim();result={};
- if(!query){notice='请输入歌曲或歌手';redraw();return}
- if(p==='bilibili'){
-  originResults=query;redraw();
-  return;
- }
+async function search(p,term,page=''){
+ const seq=++searchSerial,q=words(term,100).trim();
+ source=p;query=q;result={};originResults='';notice='';searchLoading=false;
+ const current=()=>seq===searchSerial&&route()==='provider-search'&&source===p;
+ if(!q){notice='请输入歌曲或歌手';redraw();return}
+ if(p==='bilibili'){originResults=q;redraw();return}
  const action=p==='youtube'?'youtube-search':'netease-search';
- if(!cfg.configured||(p==='youtube'?!caps.youtubeEnabled:!caps.neteaseEnabled)){
-  notice=p==='youtube'?'YouTube 搜索需要在间奏服务配置 Data API 密钥。也可以粘贴公开视频链接。':'网易云搜索需要已获批的网易云服务和用户授权。';redraw();
-  return;
- }
- run(action,{text:query,page},{update:(r)=>{result=r.result||{};originResults=query}});
+ searchLoading=true;redraw();
+ try{
+  await capabilities();
+  if(!current())return;
+  if(!cfg.configured||(p==='youtube'?!caps.youtubeEnabled:!caps.neteaseEnabled)){
+   throw new Error(p==='youtube'?'YouTube 搜索需要在间奏服务配置 Data API 密钥。也可以粘贴公开视频链接。':'网易云搜索需要已获批的网易云服务和用户授权。');
+  }
+  const r=await request(action,{text:q,page});
+  if(!current())return;
+  if(!r.ok)throw new Error(r.error||'搜索暂时不可用，请重试');
+  const data=r.result||{};
+  result=p==='youtube'?{videos:Array.isArray(data.videos)?data.videos:[],next:data.next}:{tracks:Array.isArray(data.tracks)?data.tracks:[]};
+  originResults=q;
+ }catch(e){if(current())notice=report(e)}
+ finally{if(current()){searchLoading=false;redraw()}}
 }
 function makeTabs(active){
  return '<div class="p-tabs" aria-label="选择搜索来源">'+[['demo','本地示例'],...Object.entries(providers)].filter(([k])=>k==='demo'||pref()[k]!==false).map(([k,label])=>btn('prov-tab',safe(label),'data-provider="'+k+'" aria-pressed="'+(k===active)+'"')).join('')+'</div>';
@@ -217,7 +227,7 @@ function providerSearch(){
  const label=named(source);
  const from='<p class="searchhint">搜索结果与本地示例独立，不会将公开版本标成网易云原版。</p>';
  const formSearch=form('provider-search-form','搜索','歌曲、歌手',query);
- const got=result.videos||result.tracks||[];
+ const got=(source==='youtube'?result.videos:result.tracks)||[];
  let block='';
  if(source==='bilibili'){
   block='<p class="p-note">本版不抓取 B 站列表。可以留在间奏里查看 B 站官方搜索页。</p>'+
@@ -235,7 +245,7 @@ function providerSearch(){
     form('video-link-form','打开视频',source==='bilibili'?'BV 号或完整 B 站链接':'YouTube 视频链接或 ID','', 'text',650)+
     '<p class="searchhint">视频在间奏打开，必须显示画面；关闭页面或切后台时停止。</p></div>';
  }
- screen(label+'搜索','搜索来源来自对应平台',makeTabs(source)+formSearch+message(busy?'正在搜索…':notice)+block+from);
+ screen(label+'搜索','搜索来源来自对应平台',makeTabs(source)+formSearch+message(searchLoading?'正在搜索…':notice)+block+from);
 }
 function positionLabel(ms) {
  let sec=Math.max(0,Math.floor(Number(ms||0)/1000));
@@ -338,7 +348,7 @@ document.addEventListener('submit',async e=>{
   await run('config-save',{text,secret},{update:r=>{cfg=r;caps={};auth={};qrc='';capabilities().then(redraw)}});
  }else if(a.id==='provider-search-form'){
   const term=String(d.get('query')||'');
-  await capabilities();search(source,term);
+  const provider=source;await search(provider,term);
  }else if(a.id==='video-link-form'){
   await run('video',{provider:source,text:String(d.get('query')||'')});
  }else if(d.get('allowed')){
@@ -366,6 +376,7 @@ window.addEventListener('interlude-native',e=>{
 });
 window.interludeSources={
  is:n=>pages.has(n),
+ leave:n=>{if(n==='provider-search'){searchSerial++;searchLoading=false}},
  entered,screen:onRoute,login,settingsDetails,sourceSettings,
  tabs:()=>makeTabs('demo'),
  action:(a,b)=>{if(!a.startsWith('prov-'))return false;navigateAction(a,b);return true}
