@@ -3,6 +3,7 @@
 (() => {
 'use strict';
 window.interludeFlowFrame=(theme,source)=>{
+ if(theme==='sun')source=source.replaceAll('vip:true','vip:false').replaceAll('网易云音乐','本地示例');
  const head='window.shiyinHost={id:'+JSON.stringify(theme);
  const start=source.indexOf(head);
  if(start<0)return source;

@@ -49,8 +49,6 @@ def smoke(br, binary, key):
         else:
             pg.locator('#home .feature').tap()
             pg.locator('#list .list-run').tap()
-            if key=='moon':
-                pg.locator('#stack-box [data-s="B 站"]').tap()
         until(pg,"wire.some(m=>m.type==='transport'&&m.playing)")
         token=pg.evaluate('window.__INTERLUDE__.token')
         state=pg.evaluate("full.nativeRead()")
@@ -61,14 +59,25 @@ def smoke(br, binary, key):
         assert pg.locator('#stack .songlines button').count()==8
         pg.locator('#stack [data-line="4"]').tap()
         assert .51<pg.evaluate('full.nativeRead().position')<.55
-        # Render through the complete integrated router, not the former static gallery.
+        # Deactivating Bilibili in the real settings cannot resurrect the prototype path.
+        pg.evaluate("full.providers.open('plugins')")
+        disabled=pg.locator('#stack [data-full=prov-enable][data-provider=bilibili]')
+        disabled.tap()
+        assert disabled.get_attribute('aria-pressed')=='false'
+        pg.evaluate("full.providers.open('source',{i:2})")
+        assert pg.locator('#stack-box h2').inner_text()=='本地示例'
+        assert pg.locator('#stack-box [data-full=pick-source]').count()==0
+        pg.evaluate("full.providers.open('fallback',{i:2})")
+        assert pg.evaluate("full.which()[1]")=='source'
+        assert pg.locator('#stack-box [data-full=pick-source]').count()==0
+        # Render all product routes through the real app shell.
         for route in pg.evaluate('full.pages.map(([k])=>k)'):
             pg.evaluate("([key,route])=>full.jump(key,route)",[key,route])
             assert pg.evaluate('full.which()')==[key,route]
         assert not errors,errors
         assert not pg.evaluate("window.cspFailures"), pg.evaluate("window.cspFailures")
         pg.close()
-        print(key, "19 routes + touch + native transport contract", flush=True)
+        print(key, "product routes + offline source label + native transport contract", flush=True)
     finally:
         h.terminate()
         h.wait(timeout=5)

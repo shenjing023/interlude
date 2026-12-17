@@ -409,7 +409,7 @@ function removeVisual(){
  const f=window.full.visualPlayer();
  if(f?.demoSlot){
   for(let i=0;i<window.full.visualSlots();i++)f.demoSlot(i,null);
-  f.select(visualBackup.index,false,'网易云音乐');f.seek(visualBackup.progress||0);
+  f.select(visualBackup.index,false,'本地示例');f.seek(visualBackup.progress||0);
  }
  visualBackup=null;lastVisual=null;
 }
@@ -422,7 +422,7 @@ function playerScreen(){
   controls=document.createElement('div');controls.className='flow-chrome';d.append(controls)
  }
  d.classList.add('flow-real-player');
- controls.innerHTML='<div class="flow-player-head">'+btn('back',icon('backi'),'aria-label="返回"')+'<b>演示播放</b>'+act('current-source',sources[active.source]+' · 换源')+'</div>'+
+ controls.innerHTML='<div class="flow-player-head">'+btn('back',icon('backi'),'aria-label="返回"')+'<b>演示 · 原创样例</b>'+act('current-source',sources[active.source]+' · 换源')+'</div>'+
   '<div class="flow-player-actions">'+act('lyrics','歌词')+act('queue','队列')+act('like','喜欢','data-song="'+t.id+'"')+'</div>';
  visualSlot=0;
  for(let i=0;i<window.full.visualSlots();i++)f.demoSlot(i,t);
