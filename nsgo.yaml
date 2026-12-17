@@ -1,7 +1,7 @@
 name: Interlude
 id: com.shenjing023.interlude
-version: 0.3.0
-build_number: 3
+version: 0.4.0
+build_number: 4
 icon:
   png: assets/Icon.png
 launch_screen:

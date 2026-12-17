@@ -219,7 +219,7 @@ function videoRows(videos){
  return '<div class="p-results" aria-label="'+safe(named(source))+' 搜索结果">'+videos.map((v,i)=>{
    const art=typeof v.thumbnail==='string'&&v.thumbnail.startsWith('https://i.ytimg.com/')?
     '<img class="p-thumb" alt="" referrerpolicy="no-referrer" src="'+safe(v.thumbnail)+'">':'';
-   return '<div class="p-result">'+art+'<div class="p-metadata"><strong>'+safe(v.title)+'</strong>'+small(v.channel)+'<small>YouTube</small></div>'+
+   return '<div class="p-result">'+art+'<div class="p-metadata"><strong>'+safe(v.title)+'</strong>'+small(v.channel)+small(named(source))+'</div>'+
     plain('prov-video','视频备选','data-pos="'+i+'"')+'</div>';
  }).join('')+'</div>';
 }

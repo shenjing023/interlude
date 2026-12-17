@@ -1,4 +1,4 @@
-# 间奏 0.3：离线演示验收
+# 间奏 0.4：离线演示验收
 
 从首页打开「我的曲库 → 试跑完整流程」。网页和 Android 复用相同的页面与数据，七款原设计保留。Android 冷启动随机选用一款；网页可用 `-style sun|back|orbit|radio|coast|moon|catape` 固定样式方便调试。
 

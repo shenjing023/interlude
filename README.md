@@ -2,9 +2,11 @@
 
 从忙碌里抽出一小段时间，听一首歌。
 
-## Android 0.3
+## Android 0.4
 
 保留逐日、倒带、星环、调频、海风、月轨、磁带的原版布局和手势。NSGo 0.6.0 承载 Android 窗口、系统文件选择器、原生音频和媒体会话。每次冷启动随机一款，避免相邻两次重复，切后台返回不换肤。
+
+[架构整改方案与改动说明](docs/architecture-remediation.md)
 
 ### 可直接试用
 
@@ -28,7 +30,7 @@
     go vet ./...
     go tool nsgo build -target android_arm64
 
-生成 dist/releases/interlude-0.3.0-android-arm64.apk，为项目测试签名的 ARM64 包，不是商店版。连接已允许 adb 的 ARM64 设备执行 go tool nsgo dev -target android。
+生成 dist/releases/interlude-0.4.0-android-arm64.apk，为项目测试签名的 ARM64 包，不是商店版。连接已允许 adb 的 ARM64 设备执行 go tool nsgo dev -target android。
 
 无 Android 设备时可在本机浏览器查看相同界面：
 
@@ -38,10 +40,11 @@
 
 ### 可复现测试
 
-    python scripts/verify_apk.py dist/releases/interlude-0.3.0-android-arm64.apk
+    python scripts/verify_apk.py dist/releases/interlude-0.4.0-android-arm64.apk
     go build -o /tmp/interlude-preview ./cmd/preview
     python scripts/smoke_ui.py /tmp/interlude-preview
     python scripts/smoke_connected.py /tmp/interlude-preview
+    python scripts/smoke_search_identity.py /tmp/interlude-preview
     python scripts/smoke_demo_flow.py /tmp/interlude-preview
 
 浏览器测试需要 Python Playwright 和 Chromium；后者可用 INTERLUDE_CHROMIUM 指定。连接流程使用测试替身，不代表真实第三方接通。真机需另验安装、选择文件、发声、通知/锁屏、耳机与蓝牙，以及关闭或后台时视频停止。可用 Python 3 + FFmpeg 通过 scripts/generate_audio.py 重做内置试听。
