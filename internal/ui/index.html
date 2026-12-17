@@ -487,7 +487,7 @@ function select(index,opts={}){
  if(key==='sun')return;
  if(!appSample&&index===1&&!opts.source){modal('source',{index,from:opts.from,blocked:true});return}
  current=index;source=appSample?defaultSource:opts.source||defaultSource;$('#playerSource').textContent=source+' ▾';
- work(a=>a.select(index,true));
+ work(a=>{a.select(index,true);window.interludeLegacyIntent?.('select')});
  $$('[data-index]').forEach(b=>b.setAttribute('aria-current',String(+b.dataset.index===current)));
  show('player',{from:opts.from||($('.list-head .art:has(img) img'))});lastMini='';mini();
 }
@@ -525,7 +525,7 @@ device.addEventListener('click',e=>{
   case 'open-player':show('player',{from:b});break;
   case 'all':select(meta().order[0],{from:$('.list-head .art img')});break;
   case 'return':show(previous);break;
-  case 'toggle':work(a=>a.toggle());lastMini='';mini();break;
+  case 'toggle':work(a=>{a.toggle();window.interludeLegacyIntent?.('toggle')});lastMini='';mini();break;
   case 'search':modal('search');break;
   case 'source':modal('source');break;
   case 'close':closeModal();break;
@@ -792,7 +792,7 @@ function start(i,alt=defaultSource,opts={}){
  fullRoute='app-select';shadow.hidden=true;layer.hidden=true;frame.inert=false;
  current=i;source=alt;
  $('#playerSource').textContent=alt+' ▾';
- work(n=>{n.select(i,opts.play!==false,name);if(pos)n.seek?.(pos)});
+ work(n=>{n.select(i,opts.play!==false,name);if(pos)n.seek?.(pos);window.interludeLegacyIntent?.('select')});
  const activeArt=!opts.direct&&document.querySelector('#list .list-head img');
  review.show('player',{from:activeArt||undefined});
  fullRoute=appSample||alt===defaultSource?'player':'fallback';
@@ -828,8 +828,8 @@ function control(b){
  if(a==='skip'){quitLayer();goCentered(1);return}
  if(a==='query'){searchQ=b.dataset.query;applySearch();return}
  if(a==='search'){searchQ='';open('search');return}
- if(a==='toggle-full'){work(n=>n.toggle());redraw();return}
- if(a==='lyric-seek'){const i=+b.dataset.line;work(n=>n.seek?.((i+.15)/lookText[key].length));redraw();return}
+ if(a==='toggle-full'){work(n=>{n.toggle();window.interludeLegacyIntent?.('toggle')});redraw();return}
+ if(a==='lyric-seek'){const i=+b.dataset.line;work(n=>{n.seek?.((i+.15)/lookText[key].length);window.interludeLegacyIntent?.('seek')});redraw();return}
  if(a==='plugin'){const i=Number(b.dataset.p);r.plugins[i]=!r.plugins[i];redraw();return}
  if(a==='remove'){if(r.queue.length===1){toast('保留最后一首');return}r.queue=r.queue.filter(x=>x!==n);redraw();return}
  if(a==='shuffle'){r.shuffle=!r.shuffle;redraw();toast(r.shuffle?'随机播放':'列表循环');return}

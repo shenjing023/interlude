@@ -22,7 +22,7 @@ window.interludeRequest=(action,payload={})=>new Promise((resolve,reject)=>{
 const info=()=>window.full.nativeRead();
 const duration=i=>boot.durations[i]||180;
 const snap=(s,now)=>({index:s.index,position:clamp(s.position),playing:s.playing,at:now,back:s.back,queue:JSON.stringify(s.queue)});
-function capture(force=false) {
+function capture(force=false,intent="") {
  if(!ready)return;
  const s=info(), now=clock(), q=JSON.stringify(s.queue);
  if(!confirmed){
@@ -31,18 +31,21 @@ function capture(force=false) {
  }
  const demoVisual=window.interludeDemoFlow?.visual();
  if(demoVisual&&lastBack!==s.back){lastBack=s.back;transmit('navigation',{canBack:s.back})}
- if(now>=guardUntil&&!demoVisual){
+ if((now>=guardUntil||intent)&&!demoVisual){
    const expected=sent?sent.position+(sent.playing?(now-sent.at)/1000/duration(sent.index):0):0;
    const different=!sent||s.index!==sent.index||s.playing!==sent.playing;
    const seek=!different&&Math.abs(clamp(s.position)-clamp(expected))>.009;
    if(force||different||seek||s.back!==sent?.back||q!==sent?.queue){
-     transmit('transport',{index:s.index,position:clamp(s.position),playing:s.playing,seek,canBack:s.back,queue:s.queue});
+     transmit('transport',{index:s.index,position:clamp(s.position),playing:s.playing,seek,intent,canBack:s.back,queue:s.queue});
      sent=snap(s,now);
    }
  }
  const prefs=JSON.stringify(s.preferences);
  if(prefs!==lastPrefs){lastPrefs=prefs;transmit('preferences',{preferences:s.preferences})}
 }
+window.interludeLegacyIntent=intent=>{
+ if(['select','toggle','seek'].includes(intent))queueMicrotask(()=>capture(true,intent));
+};
 document.addEventListener('pointerdown',()=>{lastTouch=clock()},true);
 document.addEventListener('pointerup',()=>{lastTouch=clock();setTimeout(()=>capture(),0)},true);
 window.addEventListener('message',e=>{

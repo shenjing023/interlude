@@ -106,6 +106,7 @@ type command struct {
 	Position    float64         `json:"position"`
 	Playing     bool            `json:"playing"`
 	Seek        bool            `json:"seek"`
+	Intent      string          `json:"intent,omitempty"`
 	CanBack     bool            `json:"canBack"`
 	Queue       []int           `json:"queue"`
 	Preferences json.RawMessage `json:"preferences"`
@@ -207,7 +208,7 @@ func (p *controller) receive(raw string) {
 			p.selectTrack(m.Index, to, m.Playing)
 			return
 		}
-		if m.Seek || (p.player == nil && m.Playing) {
+		if m.Seek || m.Intent == "seek" || m.Intent == "select" || (p.player == nil && m.Playing) {
 			p.seek(to)
 		}
 		p.set(m.Playing)
@@ -244,17 +245,9 @@ func (p *controller) ensure() {
 	if p.player != nil {
 		return
 	}
-	t, _ := p.theme.Track(p.index)
 	p.gen++
 	active := p.gen
-	uri := "asset:" + t.Asset
-	if p.localTrack.ID != "" {
-		uri = p.local.Path(p.localTrack)
-	}
-	if p.demoPick.ID != "" {
-		uri = "asset:" + p.demoTrack.Asset
-	}
-	p.player = audio.NewPlayer(p.cx, audio.Source{URI: uri}, audio.PlayerOptions{
+	p.player = audio.NewPlayer(p.cx, audio.Source{URI: p.activeItem().uri}, audio.PlayerOptions{
 		OnLoad: func(duration time.Duration) {
 			if active == p.gen && p.localTrack.ID != "" && duration > 0 {
 				p.localLength = duration
@@ -285,24 +278,7 @@ func (p *controller) ensure() {
 			if active != p.gen || !p.playing {
 				return
 			}
-			if p.demoPick.ID != "" {
-				p.nextDemo(1)
-				return
-			}
-			if p.localTrack.ID != "" {
-				p.nextLocal(1)
-				p.send("state", true, "")
-				return
-			}
-			if len(p.order) == 1 {
-				p.seek(0)
-				p.player.Play(nil)
-				p.publish()
-				p.send("state", true, "")
-				return
-			}
-			p.selectTrack(p.next(1), 0, true)
-			p.send("state", true, "")
+			p.advance(1, true)
 		},
 		OnError: func(err error) {
 			if active == p.gen {
@@ -367,41 +343,11 @@ func (p *controller) next(dir int) int {
 	if len(s) == 0 {
 		return p.theme.Step(p.index, dir)
 	}
-	i := slices.Index(s, p.index)
-	if i < 0 {
-		return s[0]
-	}
-	return s[(i+dir+len(s))%len(s)]
+	return s[nextIndex(slices.Index(s, p.index), dir, len(s))]
 }
 func (p *controller) media(m core.MediaCommand) {
 	if p.pane != nil && p.pane.Get() != nil {
 		return
-	}
-	if p.demoPick.ID != "" {
-		switch m.Kind {
-		case core.MediaStop:
-			p.stopDemo()
-			return
-		case core.MediaNext:
-			p.nextDemo(1)
-			return
-		case core.MediaPrevious:
-			p.nextDemo(-1)
-			return
-		}
-	}
-	if p.localTrack.ID != "" {
-		switch m.Kind {
-		case core.MediaStop:
-			p.stopLocal()
-			return
-		case core.MediaNext:
-			p.nextLocal(1)
-			return
-		case core.MediaPrevious:
-			p.nextLocal(-1)
-			return
-		}
 	}
 	switch m.Kind {
 	case core.MediaPlay:
@@ -411,14 +357,14 @@ func (p *controller) media(m core.MediaCommand) {
 	case core.MediaTogglePlayPause:
 		p.set(!p.playing)
 	case core.MediaStop:
-		p.closePlayer()
-		p.position = 0
-		p.session = false
-		p.cx.ClearNowPlaying()
+		p.stopCurrent()
+		return
 	case core.MediaNext:
-		p.selectTrack(p.next(1), 0, p.playing)
+		p.advance(1, false)
+		return
 	case core.MediaPrevious:
-		p.selectTrack(p.next(-1), 0, p.playing)
+		p.advance(-1, false)
+		return
 	case core.MediaSeek:
 		p.seek(m.Position)
 	default:
@@ -430,20 +376,13 @@ func (p *controller) publish() {
 	if !p.session {
 		return
 	}
-	t, _ := p.theme.Track(p.index)
-	title, artist, album := t.Title, t.Artist, "间奏 · 本地示例"
-	if p.localTrack.ID != "" {
-		title, artist, album = p.localTrack.Title, "本地媒体", "间奏 · 本地曲库"
-	}
-	if p.demoPick.ID != "" {
-		title, artist, album = p.demoTrack.Title, p.demoTrack.Artist, "间奏 · 演示试听"
-	}
+	t := p.activeItem()
 	rate := float32(0)
 	if p.playing {
 		rate = 1
 	}
 	p.cx.SetNowPlaying(core.NowPlaying{
-		Title: title, Artist: artist, Album: album, Duration: p.activeDuration(), Position: p.position, Rate: rate,
+		Title: t.title, Artist: t.artist, Album: t.album, Duration: t.duration, Position: p.position, Rate: rate,
 		Commands: []core.MediaCommandKind{core.MediaPlay, core.MediaPause, core.MediaTogglePlayPause, core.MediaStop, core.MediaNext, core.MediaPrevious, core.MediaSeek},
 	})
 }

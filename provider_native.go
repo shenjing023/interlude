@@ -32,6 +32,7 @@ type providerMessage struct {
 	Page      string          `json:"page"`
 	Item      string          `json:"item"`
 	Secret    string          `json:"secret,omitempty"`
+	Play      *bool           `json:"play,omitempty"`
 	Position  float64         `json:"position"`
 	OnlyVideo bool            `json:"onlyVideo"`
 	Confirmed bool            `json:"confirmed"`
@@ -205,7 +206,7 @@ func (p *controller) provider(m providerMessage) {
 			p.reply(m.Request, errors.New("曲目不存在"))
 			return
 		}
-		p.selectLocal(s)
+		p.selectLocal(s, true)
 		p.libraryAnswer(m.Request)
 	case "local-toggle", "local-next", "local-prev", "local-seek":
 		if p.localTrack.ID == "" {
@@ -216,9 +217,9 @@ func (p *controller) provider(m providerMessage) {
 		case "local-toggle":
 			p.set(!p.playing)
 		case "local-next":
-			p.nextLocal(1)
+			p.advance(1, false)
 		case "local-prev":
-			p.nextLocal(-1)
+			p.advance(-1, false)
 		case "local-seek":
 			if !math.IsNaN(m.Position) && m.Position >= 0 && m.Position <= 1 {
 				p.seek(time.Duration(m.Position * float64(p.activeDuration())))
@@ -398,12 +399,13 @@ func (p *controller) localState() *localPlayback {
 		PositionMS: p.position.Milliseconds(), DurationMS: p.activeDuration().Milliseconds(),
 	}
 }
-func (p *controller) selectLocal(s localmedia.Song) {
+func (p *controller) selectLocal(s localmedia.Song, play bool) {
 	if p.demoPick.ID != "" {
 		p.stopDemo()
 	}
 	if s.ID != "" && s.ID == p.localTrack.ID {
-		p.set(true)
+		p.set(play)
+		p.publish()
 		p.send("state", true, "")
 		return
 	}
@@ -411,7 +413,8 @@ func (p *controller) selectLocal(s localmedia.Song) {
 	p.localTrack = s
 	p.localLength = time.Duration(s.LengthMS) * time.Millisecond
 	p.position = 0
-	p.set(true)
+	p.set(play)
+	p.publish()
 	p.send("state", true, "")
 }
 func (p *controller) stopLocal() {
@@ -424,34 +427,19 @@ func (p *controller) stopLocal() {
 	p.sendProvider(providerAnswer{Type: "local-state", OK: true})
 	p.send("state", true, "")
 }
-func (p *controller) nextLocal(dir int) {
+func (p *controller) nextLocal(dir int, play, ended bool) {
 	tracks := p.local.Songs
-	if len(tracks) == 0 {
+	n := nextIndex(slices.IndexFunc(tracks, func(s localmedia.Song) bool { return s.ID == p.localTrack.ID }), dir, len(tracks))
+	if n < 0 {
 		p.stopLocal()
 		return
 	}
-	old := slices.IndexFunc(tracks, func(s localmedia.Song) bool { return s.ID == p.localTrack.ID })
-	if old < 0 {
-		old = 0
-		dir = 0
-	}
-	if len(tracks) == 1 && old == 0 && tracks[0].ID == p.localTrack.ID {
-		p.seek(0)
-		p.set(true)
+	if tracks[n].ID == p.localTrack.ID {
+		p.rewindSelected(play, ended)
 		p.send("state", true, "")
 		return
 	}
-	p.selectLocal(tracks[(old+dir+len(tracks))%len(tracks)])
-}
-func (p *controller) activeDuration() time.Duration {
-	if p.demoPick.ID != "" {
-		return time.Duration(p.demoTrack.Seconds) * time.Second
-	}
-	if p.localTrack.ID != "" {
-		return p.localLength
-	}
-	t, _ := p.theme.Track(p.index)
-	return t.Duration()
+	p.selectLocal(tracks[n], play)
 }
 
 func (p *controller) showProvider(pane *providerPane) {

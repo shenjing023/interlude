@@ -237,10 +237,11 @@ function addNext(t,p,after=false){
  }else F.queue.push(pick(t,p));
  F.queue=F.queue.slice(0,30);save();
 }
-function selectSong(t,p,show=true){
+function selectSong(t,p,show=true,wantPlaying){
  chooseFor='play';
  if(!available(t,p)){selected=t.id;go('flow-source');return;}
- const same=active?.id===t.id;
+ const same=active?.id===t.id, switching=same&&active.source!==p;
+ const resume=wantPlaying??(!switching||playing);
  if(!same){seconds=0;playing=false;}
  active=pick(t,p);
  addNext(t,p);
@@ -249,8 +250,8 @@ function selectSong(t,p,show=true){
   const a=audioForBrowser();
   const src=new URL(boot.mediaRoot+t.id,location.origin).href;
   if(!same||a.src!==src){a.src=src;a.load();}
-  if(a.paused) a.play().catch(e=>{lastMediaError=e.name+': '+e.message;playing=false;tell('试听未开始，请点播放重试');refresh()});
- }else bridge('play',{item:t.id,provider:p});
+  if(!resume)a.pause();else if(a.paused)a.play().catch(e=>{lastMediaError=e.name+': '+e.message;playing=false;tell('试听未开始，请点播放重试');refresh()});
+ }else bridge('play',{item:t.id,provider:p,play:resume});
  if(show){if(ui()==='flow-source'&&nav.at(-2)==='flow-player')nav.pop();go('flow-player');}
  else {syncVisual(true);refresh()}
 }
@@ -280,7 +281,7 @@ function next(dir,fromEnd=false){
  if(ready.length===1&&active?.id===ready[0].id){seek(0);if(fromEnd&&boot.browser)audioForBrowser().play().catch(()=>{});return}
  const i=ready.findIndex(q=>q.id===active?.id);
  const q=ready[(i<0?0:(i+dir+ready.length)%ready.length)];
- selectSong(track(q.id),q.source,false);
+ selectSong(track(q.id),q.source,false,playing||fromEnd);
 }
 function nativeState(s){
  if(!s){if(!boot.browser){active=null;playing=false;seconds=0;refresh()}return;}

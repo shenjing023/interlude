@@ -68,12 +68,19 @@ def smoke(browser, binary, theme, screenshot=None):
         assert any('/demo-audio/letter' in u and status in [200,206] for u,status in media),media
         if screenshot:
             p.screenshot(path=str(screenshot/'flow-playing.jpg'),type='jpeg',quality=90)
+        button(p,'歌词').tap()
+        button(p.locator('#stack'),'暂停').tap()
+        p.wait_for_function('!interludeDemoFlow.summary().playing')
+        paused=p.evaluate('interludeDemoFlow.summary().seconds')
+        button(p,'回到播放页').tap()
         p.get_by_role('button',name='B 站 · 换源',exact=True).tap()
         p.get_by_role('button',name='YouTube 可播 · 原创样例 ›').tap()
         p.wait_for_function("interludeDemoFlow.summary().active?.source==='youtube'")
         t=p.evaluate('interludeDemoFlow.summary().seconds')
-        assert t>0,t
+        assert t>0 and abs(t-paused)<.5 and not p.evaluate('interludeDemoFlow.summary().playing'),(paused,t)
         button(p,'歌词').tap()
+        button(p.locator('#stack'),'播放').tap()
+        p.wait_for_function('interludeDemoFlow.summary().playing')
         assert button(p,'我们也慢一点').count()==0 # independent tracks do not share lyrics
         button(p,'天色渐渐安静').tap()
         p.wait_for_function("interludeDemoFlow.summary().seconds>90")

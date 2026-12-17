@@ -41,7 +41,14 @@ func (p *controller) demoCommand(m providerMessage) {
 		if slices.IndexFunc(p.demoQueue, func(e demoflow.Pick) bool { return e.ID == selected.ID }) < 0 {
 			p.demoQueue = append([]demoflow.Pick{selected}, p.demoQueue...)
 		}
-		p.selectDemo(selected, s)
+		play := true
+		if p.demoPick.ID == selected.ID && p.demoPick.Source != selected.Source {
+			play = p.playing
+		}
+		if m.Play != nil {
+			play = *m.Play
+		}
+		p.selectDemo(selected, s, play)
 	case "demo-toggle":
 		if p.demoPick.ID == "" {
 			p.reply(m.Request, errors.New("先选择一首演示曲目"))
@@ -68,7 +75,7 @@ func (p *controller) demoCommand(m providerMessage) {
 	}
 	p.sendProvider(providerAnswer{Request: m.Request, OK: true, Demo: p.demoState()})
 }
-func (p *controller) selectDemo(q demoflow.Pick, s demoflow.Song) {
+func (p *controller) selectDemo(q demoflow.Pick, s demoflow.Song, play bool) {
 	same := p.demoPick.ID == q.ID
 	if !same {
 		p.closePlayer()
@@ -81,7 +88,7 @@ func (p *controller) selectDemo(q demoflow.Pick, s demoflow.Song) {
 		}
 	}
 	p.demoPick = q
-	p.set(true)
+	p.set(play)
 	p.publish()
 	p.send("state", true, "")
 }
@@ -95,32 +102,23 @@ func (p *controller) stopDemo() {
 	p.cx.ClearNowPlaying()
 	p.sendProvider(providerAnswer{Type: "demo-state", OK: true})
 }
-func (p *controller) nextDemo(dir int) {
+func (p *controller) nextDemo(dir int, play, ended bool) {
 	q := p.demoQueue
-	if len(q) == 0 {
+	n := nextIndex(slices.IndexFunc(q, func(x demoflow.Pick) bool { return x.ID == p.demoPick.ID }), dir, len(q))
+	if n < 0 {
 		p.set(false)
 		p.send("state", true, "")
 		return
 	}
-	i := slices.IndexFunc(q, func(x demoflow.Pick) bool { return x.ID == p.demoPick.ID })
-	if i < 0 {
-		i = 0
-		dir = 0
-	}
-	c := q[(i+dir+len(q))%len(q)]
+	c := q[n]
 	t, ok := demoflow.Resolve(c)
 	if !ok {
 		return
 	}
 	if c.ID == p.demoPick.ID {
-		p.seek(0)
-		if p.player != nil && p.playing {
-			p.player.Play(nil)
-		} else {
-			p.set(true)
-		}
+		p.rewindSelected(play, ended)
 		p.send("state", true, "")
 		return
 	}
-	p.selectDemo(c, t)
+	p.selectDemo(c, t, play)
 }
