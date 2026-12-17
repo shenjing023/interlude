@@ -48,3 +48,19 @@ func TestOnlyPrivateLoopbackUIIsExposed(t *testing.T) {
 		t.Fatal("unexpected endpoint accepted writes")
 	}
 }
+
+func TestEachCatalogThemeHasItsOwnRenderer(t *testing.T) {
+	for _, theme := range catalog.All() {
+		t.Run(string(theme.Key), func(t *testing.T) {
+			b, err := skinFiles.ReadFile("skins/" + string(theme.Key) + ".html")
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := string(b)
+			if !strings.Contains(body, "window.shiyinHost={id:\""+string(theme.Key)+"\"") ||
+				!strings.Contains(body, "window.shiyinHost.setTrackSlot=") {
+				t.Fatal("skin does not expose the renderer contract")
+			}
+		})
+	}
+}

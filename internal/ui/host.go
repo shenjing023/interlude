@@ -5,7 +5,7 @@ package ui
 import (
 	"context"
 	"crypto/rand"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -36,8 +36,8 @@ var providersJS string
 //go:embed flow.js
 var flowJS string
 
-//go:embed flow-visual.js
-var flowVisualJS string
+//go:embed skins/*.html
+var skinFiles embed.FS
 
 type Host struct {
 	URL, Origin, Token string
@@ -45,6 +45,7 @@ type Host struct {
 }
 type boot struct {
 	Style       catalog.Style       `json:"style"`
+	Skin        string              `json:"skin"`
 	Token       string              `json:"token"`
 	Durations   []int               `json:"durations"`
 	Preferences json.RawMessage     `json:"preferences"`
@@ -65,6 +66,10 @@ func OpenBrowser(theme catalog.Theme, resources fs.FS) (*Host, error) {
 	return open(theme, nil, resources)
 }
 func open(theme catalog.Theme, pref json.RawMessage, resources fs.FS) (*Host, error) {
+	skin, err := skinFiles.ReadFile("skins/" + string(theme.Key) + ".html")
+	if err != nil {
+		return nil, fmt.Errorf("missing built-in skin %q: %w", theme.Key, err)
+	}
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
@@ -79,7 +84,7 @@ func open(theme catalog.Theme, pref json.RawMessage, resources fs.FS) (*Host, er
 	if code, err := qr.Encode("interlude-demo:offline-approval", qr.M); err == nil {
 		demo.QR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG())
 	}
-	cfg := boot{Style: theme.Key, Token: token, Durations: seconds, Preferences: pref, Flow: demo}
+	cfg := boot{Style: theme.Key, Skin: string(skin), Token: token, Durations: seconds, Preferences: pref, Flow: demo}
 	if resources != nil {
 		cfg.Browser = true
 		cfg.MediaRoot = path + "/demo-audio/"
@@ -88,7 +93,7 @@ func open(theme catalog.Theme, pref json.RawMessage, resources fs.FS) (*Host, er
 	if err != nil {
 		return nil, err
 	}
-	page := strings.Replace(html, "</title>", "</title><script>window.__INTERLUDE__="+string(raw)+";</script><script>"+flowVisualJS+"</script><style>"+css+"</style>", 1)
+	page := strings.Replace(html, "</title>", "</title><script>window.__INTERLUDE__="+string(raw)+";</script><style>"+css+"</style>", 1)
 	page = strings.Replace(page, "</body>", "<script>"+nativeJS+"</script><script>"+providersJS+"</script><script>"+flowJS+"</script></body>", 1)
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
