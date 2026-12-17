@@ -137,6 +137,7 @@ function makeTabs(active){
 }
 function hub(){
  screen('我的曲库','本地音频与平台歌单分开管理，不把示例当成已连接的来源。',
+  row('orbi','试跑完整流程','用演示账号、三来源和内置试听，不连外部平台',null,'flow-start')+
   '<div class="stack-block">'+subhead('网易云音乐','CLOUD LIBRARY')+
   row('person-f','网易云授权',auth.authStatus==='connected'?'已授权':caps.neteaseEnabled?'自行扫码确认':'需要配置开放平台',null,'login')+
   row('note-f','我的网易云歌单','创建和收藏',null,'cloud')+

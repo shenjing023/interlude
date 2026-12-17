@@ -19,21 +19,23 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"rsc.io/qr"
 
+	"github.com/shenjing023/interlude/internal/demoflow"
 	"github.com/shenjing023/interlude/internal/localmedia"
 	"github.com/shenjing023/interlude/internal/sources"
 )
 
 type providerMessage struct {
-	Request   int     `json:"request"`
-	Action    string  `json:"action"`
-	Provider  string  `json:"provider"`
-	Text      string  `json:"text"`
-	Page      string  `json:"page"`
-	Item      string  `json:"item"`
-	Secret    string  `json:"secret,omitempty"`
-	Position  float64 `json:"position"`
-	OnlyVideo bool    `json:"onlyVideo"`
-	Confirmed bool    `json:"confirmed"`
+	Request   int             `json:"request"`
+	Action    string          `json:"action"`
+	Provider  string          `json:"provider"`
+	Text      string          `json:"text"`
+	Page      string          `json:"page"`
+	Item      string          `json:"item"`
+	Secret    string          `json:"secret,omitempty"`
+	Position  float64         `json:"position"`
+	OnlyVideo bool            `json:"onlyVideo"`
+	Confirmed bool            `json:"confirmed"`
+	Picks     []demoflow.Pick `json:"picks"`
 }
 
 type providerAnswer struct {
@@ -48,6 +50,7 @@ type providerAnswer struct {
 	Result     *sources.Reply    `json:"result,omitempty"`
 	Songs      []localmedia.Song `json:"songs,omitempty"`
 	Local      *localPlayback    `json:"local,omitempty"`
+	Demo       *demoPlayback     `json:"demo,omitempty"`
 }
 
 type localPlayback struct {
@@ -136,6 +139,8 @@ func (p *controller) provider(m providerMessage) {
 		return
 	}
 	switch m.Action {
+	case "demo-play", "demo-toggle", "demo-seek", "demo-queue", "demo-stop":
+		p.demoCommand(m)
 	case "config":
 		p.sendProvider(providerAnswer{Request: m.Request, OK: true, Configured: p.device.Valid(), Server: p.device.URL})
 	case "config-save":
@@ -385,6 +390,9 @@ func (p *controller) localState() *localPlayback {
 	}
 }
 func (p *controller) selectLocal(s localmedia.Song) {
+	if p.demoPick.ID != "" {
+		p.stopDemo()
+	}
 	if s.ID != "" && s.ID == p.localTrack.ID {
 		p.set(true)
 		p.send("state", true, "")
@@ -427,6 +435,9 @@ func (p *controller) nextLocal(dir int) {
 	p.selectLocal(tracks[(old+dir+len(tracks))%len(tracks)])
 }
 func (p *controller) activeDuration() time.Duration {
+	if p.demoPick.ID != "" {
+		return time.Duration(p.demoTrack.Seconds) * time.Second
+	}
 	if p.localTrack.ID != "" {
 		return p.localLength
 	}

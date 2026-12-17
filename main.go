@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 
 	"github.com/shenjing023/interlude/internal/catalog"
+	"github.com/shenjing023/interlude/internal/demoflow"
 	"github.com/shenjing023/interlude/internal/localmedia"
 	"github.com/shenjing023/interlude/internal/sources"
 	"github.com/shenjing023/interlude/internal/state"
@@ -149,6 +150,9 @@ type controller struct {
 	localTrack                         localmedia.Song
 	localLength                        time.Duration
 	importBusy                         bool
+	demoPick                           demoflow.Pick
+	demoTrack                          demoflow.Song
+	demoQueue                          []demoflow.Pick
 }
 
 func (p *controller) receive(raw string) {
@@ -161,6 +165,8 @@ func (p *controller) receive(raw string) {
 		p.uiReady = true
 		p.canBack = m.CanBack
 		p.send("state", true, "")
+	case "navigation":
+		p.canBack = m.CanBack
 	case "refresh":
 		p.send("state", true, "")
 	case "provider":
@@ -188,6 +194,12 @@ func (p *controller) receive(raw string) {
 				return
 			}
 			p.stopLocal()
+		}
+		if p.demoPick.ID != "" {
+			if !m.Playing {
+				return
+			}
+			p.stopDemo()
 		}
 		p.order = sanitizeOrder(p.theme, m.Queue)
 		to := time.Duration(float64(track.Duration()) * m.Position)
@@ -239,6 +251,9 @@ func (p *controller) ensure() {
 	if p.localTrack.ID != "" {
 		uri = p.local.Path(p.localTrack)
 	}
+	if p.demoPick.ID != "" {
+		uri = "asset:" + p.demoTrack.Asset
+	}
 	p.player = audio.NewPlayer(p.cx, audio.Source{URI: uri}, audio.PlayerOptions{
 		OnLoad: func(duration time.Duration) {
 			if active == p.gen && p.localTrack.ID != "" && duration > 0 {
@@ -268,6 +283,10 @@ func (p *controller) ensure() {
 		},
 		OnEnd: func() {
 			if active != p.gen || !p.playing {
+				return
+			}
+			if p.demoPick.ID != "" {
+				p.nextDemo(1)
 				return
 			}
 			if p.localTrack.ID != "" {
@@ -358,6 +377,19 @@ func (p *controller) media(m core.MediaCommand) {
 	if p.pane != nil && p.pane.Get() != nil {
 		return
 	}
+	if p.demoPick.ID != "" {
+		switch m.Kind {
+		case core.MediaStop:
+			p.stopDemo()
+			return
+		case core.MediaNext:
+			p.nextDemo(1)
+			return
+		case core.MediaPrevious:
+			p.nextDemo(-1)
+			return
+		}
+	}
 	if p.localTrack.ID != "" {
 		switch m.Kind {
 		case core.MediaStop:
@@ -403,6 +435,9 @@ func (p *controller) publish() {
 	if p.localTrack.ID != "" {
 		title, artist, album = p.localTrack.Title, "本地媒体", "间奏 · 本地曲库"
 	}
+	if p.demoPick.ID != "" {
+		title, artist, album = p.demoTrack.Title, p.demoTrack.Artist, "间奏 · 演示试听"
+	}
 	rate := float32(0)
 	if p.playing {
 		rate = 1
@@ -422,6 +457,17 @@ func (p *controller) send(kind string, force bool, problem string) {
 		pos = min(1, max(0, float64(p.position)/float64(t.Duration())))
 	}
 	playing := p.playing
+	if p.demoPick.ID != "" {
+		playing = false
+		pos = 0
+		if kind == "state" {
+			p.sendProvider(providerAnswer{Type: "demo-state", OK: problem == "", Error: problem, Demo: p.demoState()})
+			if !force {
+				p.lastEvent = time.Now()
+				return
+			}
+		}
+	}
 	if p.localTrack.ID != "" {
 		playing = false
 		pos = 0

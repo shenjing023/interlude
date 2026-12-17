@@ -3,7 +3,7 @@
 const boot=window.__INTERLUDE__;
 if(!boot||!window.full)return;
 const key=boot.style;
-let ready=false,confirmed=false,lastHello=-1000,sent=null,lastPrefs='',guardUntil=0,lastTouch=0;
+let ready=false,confirmed=false,lastHello=-1000,sent=null,lastPrefs='',guardUntil=0,lastTouch=0,lastBack=null;
 const clock=()=>performance.now();
 const clamp=x=>Math.max(0,Math.min(1,Number(x)||0));
 const transmit=(type,x={})=>{
@@ -29,7 +29,9 @@ function capture(force=false) {
    if(now-lastHello>=280){lastHello=now;transmit('ready',{canBack:s.back})}
    return
  }
- if(now>=guardUntil){
+ const demoVisual=window.interludeDemoFlow?.visual();
+ if(demoVisual&&lastBack!==s.back){lastBack=s.back;transmit('navigation',{canBack:s.back})}
+ if(now>=guardUntil&&!demoVisual){
    const expected=sent?sent.position+(sent.playing?(now-sent.at)/1000/duration(sent.index):0):0;
    const different=!sent||s.index!==sent.index||s.playing!==sent.playing;
    const seek=!different&&Math.abs(clamp(s.position)-clamp(expected))>.009;
@@ -52,12 +54,13 @@ window.addEventListener('message',e=>{
    if(h){clearTimeout(h.timer);pendingProviders.delete(m.request);h.resolve(m)}
    return;
  }
- if(m.type==='local-state'||m.type==='video-error'){
+ if(m.type==='local-state'||m.type==='video-error'||m.type==='demo-state'){
    window.dispatchEvent(new CustomEvent('interlude-native',{detail:m}));return;
  }
  if(m.type==='back'){window.full.nativeBack();setTimeout(()=>capture(true),0);return}
  if(m.type!=='state'||!Number.isInteger(m.index)||m.index<0||m.index>=boot.durations.length)return;
  confirmed=true;
+ if(window.interludeDemoFlow?.visual())return;
  const s=info(), now=clock();
  const critical=!!m.force||!!m.error;
  if(!critical&&(now-lastTouch<450||m.index!==s.index||m.playing!==s.playing||Math.abs(m.position-s.position)<.04))return;

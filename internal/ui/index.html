@@ -448,7 +448,7 @@ function pick(k,p='home'){
    if(pending){const work=pending;pending=null;work(a)}else if(page!=='player'&&key==='coast'||page!=='player'&&key==='moon'||page!=='player'&&key==='catape'){a.pause?.();}
    lastMini='';mini()
   };
-  frame.srcdoc=data.sources[k];
+  frame.srcdoc=window.interludeFlowFrame?.(k,data.sources[k])||data.sources[k];
   if(k!=='sun')project();
  }
  show(p,{skip:true});
@@ -553,7 +553,14 @@ const label=Object.assign(Object.fromEntries(pages),{
  hub:'我的曲库','provider-config':'连接服务',cloud:'我的网易云歌单',recommend:'推荐歌单',daily:'每日推荐','cloud-list':'歌单详情','provider-search':'按平台搜索',local:'本地音频','local-player':'本地正在播放','local-extract':'本地视频提取'
 });
 const connected=()=>window.interludeSources;
-const routeParent={likes:'home',recent:'home',search:'home',result:'search',empty:'search',lyrics:'player',settings:'home',plugins:'settings',hub:'home','provider-config':'settings',cloud:'hub',recommend:'hub',daily:'hub','cloud-list':'cloud','provider-search':'search',local:'hub','local-player':'local','local-extract':'local'};
+const demoFlow=()=>window.interludeDemoFlow;
+Object.assign(label,{
+ 'flow-start':'流程演示','flow-login':'演示扫码','flow-mine':'演示歌单','flow-playlist':'歌单详情',
+ 'flow-recommend':'模拟推荐','flow-daily':'模拟日推','flow-search':'三来源演示搜索','flow-source':'演示换源',
+ 'flow-player':'演示播放','flow-lyrics':'演示歌词','flow-queue':'演示队列','flow-likes':'演示收藏','flow-plugins':'演示来源设置'
+});
+
+const routeParent={likes:'home',recent:'home',search:'home',result:'search',empty:'search',lyrics:'player',settings:'home',plugins:'settings',hub:'home','provider-config':'settings',cloud:'hub',recommend:'hub',daily:'hub','cloud-list':'cloud','provider-search':'search',local:'hub','local-player':'local','local-extract':'local','flow-start':'hub','flow-login':'flow-start','flow-mine':'flow-start','flow-playlist':'flow-mine','flow-recommend':'flow-start','flow-daily':'flow-start','flow-search':'flow-start','flow-source':'flow-search','flow-player':'flow-start','flow-lyrics':'flow-player','flow-queue':'flow-player','flow-likes':'flow-start','flow-plugins':'flow-start'};
 const sheetBase={queue:'player',source:'player',blocked:'player',song:'player',add:'list',create:'list',login:'settings'};
 const shadow=$('#stack'), layer=$('#stack-layer'), box=$('#stack-box'), more=$('#pageall'), catalog=$('#pagecatalog');
 const sourceNames=['B 站','YouTube'];
@@ -699,6 +706,7 @@ function pickSheet(mode){
  if(mode==='create')$('#create-full').onsubmit=e=>{e.preventDefault();onCreate()};
 }
 function redraw(){
+ if(demoFlow()?.screen(fullRoute))return;
  if(connected()?.screen(fullRoute))return;
  if(overlay.has(fullRoute)){pickSheet(fullRoute);return}
  if(fullRoute==='search'||fullRoute==='result'||fullRoute==='empty')searchPage(fullRoute);
@@ -713,6 +721,7 @@ function updateLabels(){
  if(overlay.has(fullRoute)||!shadow.hidden)device.dataset.ext=fullRoute;else delete device.dataset.ext;
 }
 function base(n){if(window.__INTERLUDE__)document.activeElement?.blur?.();
+ demoFlow()?.leaveVisual();
  shadow.hidden=true;layer.hidden=true;frame.inert=false;
  fullRoute=n;review.show(n);
  updateLabels();
@@ -743,13 +752,13 @@ function open(n,opts={}){
   return
  }
  screenBack=opts.back||routeParent[n]||'list';
- const underneath=n==='lyrics'?'player':n==='custom'?'list':'home';
+ const underneath=n==='lyrics'||n==='flow-player'?'player':n==='custom'?'list':'home';
  base(underneath);
  fullRoute=n;
  if(opts.direct&&n==='search')searchQ='';
  if(opts.direct&&n==='result')searchQ=songAt(vipPick())[0];
  if(opts.direct&&n==='empty')searchQ='未命中的歌曲';
- redraw();updateLabels();connected()?.entered(n,opts);
+ redraw();updateLabels();connected()?.entered(n,opts);demoFlow()?.enter(n,opts);
 }
 function quitLayer(){
  layer.hidden=true;frame.inert=false;
@@ -758,6 +767,7 @@ function quitLayer(){
  focused=null
 }
 function back(){
+ if(demoFlow()?.back(fullRoute))return;
  if(!layer.hidden){quitLayer();return}
  if(fullRoute==='fallback'){base('list');return}
  if(!shadow.hidden){open(screenBack);return}
@@ -798,6 +808,7 @@ function onCreate(){
 function goCentered(d){const r=record();const q=r.queue.length?r.queue:meta().order;const j=q.indexOf(actual().i);start(q[(j+d+q.length)%q.length]);}
 function control(b){
  const a=b.dataset.full, n=Number(b.dataset.i), r=record();
+ if(demoFlow()?.action(a,b))return;
  if(connected()?.action(a,b))return;
  if(a==='back'||a==='close'){back();return}
  if(a==='more'){placeSong(actual().i);return}
@@ -862,10 +873,11 @@ window.addEventListener('message',e=>{
  if(e.source!==frame.contentWindow)return;
  if(e.data?.type==='frame-full'){
    const v=e.data;
+   if(demoFlow()?.frameIntent(v.intent))return;
    if(v.intent==='search'){searchQ='';open('search')}
    if(v.intent==='source'){open('source',{i:Number.isInteger(v.i)?v.i:actual().i})}
    if(v.intent==='queue'){open('queue')}
- }else if(e.data?.type==='shiyin-page'&&basic.has(e.data.page)&&shadow.hidden&&layer.hidden&&fullRoute!=='app-select'&&fullRoute!=='fallback'){
+ }else if(e.data?.type==='shiyin-page'&&basic.has(e.data.page)&&basic.has(fullRoute)&&shadow.hidden&&layer.hidden&&fullRoute!=='app-select'&&fullRoute!=='fallback'){
    fullRoute=e.data.page;updateLabels()
  }
 });
@@ -899,7 +911,13 @@ window.full={jump,ready:nativeReady,which:()=>[key,fullRoute],pages,pauseShots:(
     lastMini='';mini();return true;
   },
   nativeBack:()=>back(),notify:toast,
-  providers:{btn,row,icon,header,safe,top,subhead,small,fill:fillScreen,sheetTitle,
+ visualPlayer:()=>nativeApi(),
+ visualSlots:()=>meta().songs.length,
+ visualTheme:()=>key,
+ visualDevice:()=>device,
+ fakePrefs:()=>ref,
+
+  providers:{btn,row,icon,header,safe,top,subhead,small,fill:fillScreen,sheetTitle,thumb,
     usePrefs:()=>ref.connectedPrefs||(ref.connectedPrefs={}),
     which:()=>fullRoute,open,redraw,toast}};
 if(window.__INTERLUDE__){

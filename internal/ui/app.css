@@ -41,3 +41,29 @@ html.clean .device .return,html.clean .device .player-source,html.clean .device 
 #local-times{font:11px var(--ui);text-align:center;color:var(--muted)}
 .p-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #stack-box .p-secondary{margin:7px 6px 0 0}
+
+/* Flow demo lives inside the same app shell; preserve original player artwork. */
+.flow-marker{font:11px/1.4 var(--ui);color:var(--muted);display:flex;align-items:center;gap:8px;margin:3px 0 16px}
+.flow-marker span{display:inline-block;border:1px solid var(--line);color:var(--accent);border-radius:999px;padding:3px 7px;letter-spacing:.04em}
+.flow-song{border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;min-width:0}
+.flow-song-main{flex:1;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:10px;padding:10px 0;min-height:56px;color:var(--ink);font:13px/1.35 var(--ui)}
+.flow-song-main div{display:flex;flex-direction:column;max-width:68%}
+.flow-song-main strong{font-size:14px;overflow-wrap:anywhere}
+.flow-song-main small,.flow-song-main span{color:var(--muted);font-size:11px;white-space:nowrap}
+.flow-song-main small{margin-top:4px}
+.flow-action{margin:3px 4px 3px 0}
+.flow-tools{display:flex;flex-wrap:wrap;gap:5px}
+.flow-test{margin-top:20px}
+.flow-source-row{width:100%;text-align:left}
+.flow-source-row:disabled{opacity:.52}
+.flow-cover{display:block;width:86%;aspect-ratio:1;object-fit:cover;margin:6px auto 14px;border-radius:12px;box-shadow:0 12px 26px #0002}
+.flow-lines .nowline{color:var(--accent)}
+.flow-chrome{z-index:16;position:absolute;inset:0;pointer-events:none;color:var(--player-ink,var(--ink))}
+.flow-player-head{position:absolute;top:2.3%;left:5.2%;right:5.2%;display:flex;align-items:center;justify-content:space-between;gap:7px}
+.flow-player-head b,.flow-chrome button{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:999px;box-shadow:0 3px 12px #0002}
+.flow-player-head b{font:11px var(--ui);padding:7px 9px;white-space:nowrap}
+.flow-chrome button{pointer-events:auto;display:grid;place-items:center;min-width:42px;min-height:37px;font:11px var(--ui)}
+.flow-chrome button svg{width:16px;height:16px}
+.flow-player-actions{position:absolute;bottom:1.6%;left:8%;right:8%;display:flex;justify-content:center;gap:7px}
+.flow-player-actions .flow-action{min-height:35px}
+.flow-real-player #playerSource,.flow-real-player #return,.flow-real-player .player-options{display:none!important}

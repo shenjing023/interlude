@@ -1,5 +1,5 @@
 // Command preview renders the exact bundled interface in a local browser.
-// It does not emulate the Android media session or produce sound.
+// It uses bundled demonstration audio without exposing Android-only services.
 package main
 
 import (
@@ -15,12 +15,13 @@ import (
 
 func main() {
 	key := flag.String("style", "sun", "sun, back, orbit, radio, coast, moon or catape")
+	assets := flag.String("assets", "resources", "bundled demo media directory")
 	flag.Parse()
 	theme, ok := catalog.ThemeFor(catalog.Style(*key))
 	if !ok {
 		log.Fatalf("unknown style %q", *key)
 	}
-	h, err := ui.Open(theme, nil)
+	h, err := ui.OpenBrowser(theme, os.DirFS(*assets))
 	if err != nil {
 		log.Fatal(err)
 	}
