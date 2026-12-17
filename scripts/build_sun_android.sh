@@ -26,4 +26,4 @@ sh "$runtime/build.sh"
 
 export GOWORK="$tmp/go.work"
 (cd "$tmp" && go work init "$project" "$tmp/nsgo")
-go tool nsgo build -target android_arm64 -open=false "$@"
+go tool nsgo build -target android_arm64 -release -open=false "$@"

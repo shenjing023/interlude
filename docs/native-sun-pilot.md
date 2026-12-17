@@ -17,7 +17,7 @@ Go 1.27.5。网页目标使用相同 TSX 界面和播放控制；请用能提供
 go mod download
 go test ./...
 go tool nsgo check
-go tool nsgo build -target web
+go tool nsgo build -target web -release
 python3 scripts/smoke_native_sun.py 'dist/间奏·逐日-0.5.0-web'
 ```
 
@@ -25,8 +25,8 @@ Android 最终包以 [NSGo 原运行时构建脚本](https://github.com/nsgo-dev
 
 ```sh
 ANDROID_HOME=/path/to/sdk sh scripts/build_sun_android.sh
-python3 scripts/verify_native_sun.py dist/releases/pilot-0.5.0-android-arm64.apk
-"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose dist/releases/pilot-0.5.0-android-arm64.apk
+python3 scripts/verify_native_sun.py dist/releases/pilot-0.5.1-android-arm64.apk
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose dist/releases/pilot-0.5.1-android-arm64.apk
 ```
 
 这是测试签名包，不是商店包。正常验证 APK 签名不能证明手机启动、发声、锁屏或触感体验通过。

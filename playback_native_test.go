@@ -1,3 +1,5 @@
+//go:build !interlude_slim
+
 package main
 
 import (

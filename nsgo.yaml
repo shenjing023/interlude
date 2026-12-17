@@ -1,7 +1,7 @@
 name: 间奏·逐日
 id: com.shenjing023.interlude.pilot
-version: 0.5.0
-build_number: 5
+version: 0.5.1
+build_number: 6
 icon:
   png: assets/Icon.png
 launch_screen:
@@ -10,6 +10,10 @@ android:
   media_playback: true
 mobile:
   exclude_resources:
+    # The approved serif font is bundled by the compiled TSX import.
+    - fonts/sun-ink.woff
+    - notices/MP4FF.txt
+    - notices/QR.txt
     - audio/back-00.mp3
     - audio/back-01.mp3
     - audio/back-02.mp3
@@ -26,6 +30,21 @@ dev:
   target: android
 build:
   targets: [android_arm64]
+  release_tags:
+    - interlude_slim
+    - nsgo_noselectionformat
+    - nsgo_notailwind
+    - nsgo_nocustomcursor
+    - nsgo_noshader
+    - nsgo_nogrid
+    - nsgo_noscancode
+    - nsgo_nobuttonbusy
+    - nsgo_nohost
+    - nsgo_noauthsession
+    - nsgo_nospeak
+    - nsgo_nowebview
+    - nsgo_noglass
+    - nsgo_noimagedecode
 plugins:
   github.com/nsgo-dev/nsgo-tsx/cmd/nsgo-tsx:
     status_bar:
