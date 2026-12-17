@@ -83,6 +83,8 @@ def run(browser, url, evidence):
     tap("player-queue")
     capture("queue")
     show("track-d:letter")
+    # Verify automatic dismissal, and keep later captures free of stale feedback.
+    expect(root("feedback")).to_have_count(0,timeout=12000)
     tap("tab-home")
     tap("row-likes")
     capture("likes")
@@ -139,9 +141,11 @@ def run(browser, url, evidence):
     tap("row-import")
     capture("import")
     expect(root("import-video")).to_have_count(0)
+    tap("video-options")
     tap("import-consent")
     show("import-video")
     settings()
+    tap("mode-live")
     tap("row-connection")
     capture("connection")
     assert len(views)==25,views

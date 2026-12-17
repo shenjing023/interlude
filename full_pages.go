@@ -27,23 +27,25 @@ func (a *nativeApp) sourceRows() []nativeRow {
 		if !ok {
 			return nil
 		}
-		var rows []nativeRow
+		var rows, unavailable []nativeRow
 		for _, p := range []string{"netease", "bilibili", "youtube"} {
 			if !a.allowed(p) {
 				continue
 			}
 			switch t.From[p] {
 			case demoflow.Play:
-				rows = append(rows, rowFor(p, platformName(p), "演示来源 · 播放的是内置原创试听", "pick"))
+				r := rowFor(p, platformName(p), "点按播放此版本", "pick")
+				r.On = a.current == a.selected && a.currentSource == p
+				rows = append(rows, r)
 			case demoflow.VIP:
-				rows = append(rows, rowFor(p, platformName(p), "模拟会员限制 · 不能从此来源播放", "source-info"))
+				unavailable = append(unavailable, rowFor(p, platformName(p), "需要会员 · 演示限制", "source-info"))
 			}
 		}
 		// In the blocked state, no playable alternatives should be offered.
 		if !slices.ContainsFunc(rows, func(r nativeRow) bool { return r.Action == "pick" }) {
 			return nil
 		}
-		return rows
+		return append(rows, unavailable...)
 	}
 	t, ok := a.track(a.selected)
 	if !ok || !strings.HasPrefix(t.ID, "r:") {
@@ -125,8 +127,14 @@ func (a *nativeApp) list(id string) {
 func (a *nativeApp) likeIDs() []string {
 	out := slices.Clone(a.prefs.Likes)
 	for _, s := range a.local.Songs {
-		if s.Liked {
+		if s.Liked && "l:"+s.ID != a.hidden {
 			out = append(out, "l:"+s.ID)
+		}
+	}
+	if p := a.pending; p != nil {
+		out = without(out, p.id)
+		if p.liked {
+			out = append(out, p.id)
 		}
 	}
 	return out
@@ -134,7 +142,7 @@ func (a *nativeApp) likeIDs() []string {
 func (a *nativeApp) mixRows() []nativeRow {
 	rows := make([]nativeRow, 0, len(a.prefs.Mixes))
 	for _, m := range a.prefs.Mixes {
-		rows = append(rows, rowFor(m.ID, m.Name, strconv.Itoa(len(m.Songs))+" 首", "list"))
+		rows = append(rows, rowFor(m.ID, m.Name, strconv.Itoa(len(a.tracks(m.Songs)))+" 首", "list"))
 	}
 	return rows
 }
@@ -181,9 +189,23 @@ func (a *nativeApp) refresh() {
 	}
 	p := a.problem
 	n := a.notice
-	s := nativeScreen{Route: a.route, Theme: a.theme, CanBack: len(a.nav) > 0, Demo: a.prefs.Demo, Configured: a.device.Valid(), Random: a.prefs.Fixed == "", Selected: a.selected,
+	s := nativeScreen{Route: a.route, ListID: a.playlist, ActiveTab: a.primaryTab(), Current: a.current, QueueSize: len(a.queue), Prompt: a.prompt, Disabled: slices.Clone(a.prefs.Disabled), Theme: a.theme, CanBack: len(a.nav) > 0, Demo: a.prefs.Demo, Configured: a.device.Valid(), Random: a.prefs.Fixed == "", Selected: a.selected,
 		Query: a.query, Filter: a.filter, Problem: p, Notice: n, Auth: a.authStatus, Handle: a.handle, QR: a.qr, Server: a.device.URL, Confirmed: a.onlyVideo, HasMore: a.searchNext != "",
 		Rows: []nativeRow{}, Tracks: []nativeTrack{}}
+	if f := a.message; f != nil {
+		s.Feedback = f.text
+		s.CanUndo = f.restore != nil
+	}
+	if len(a.queue) > 1 {
+		i := slices.Index(a.queue, a.current)
+		for n := 1; n < len(a.queue); n++ {
+			id := a.queue[(i+n)%len(a.queue)]
+			if t, ok := a.track(id); ok && a.sourceFor(id) != "" {
+				s.NextTitle = t.Title
+				break
+			}
+		}
+	}
 	if a.prefs.Demo {
 		s.Auth = a.demoAuth
 		s.Handle = ""
@@ -195,19 +217,20 @@ func (a *nativeApp) refresh() {
 	}
 	switch a.route {
 	case "home":
-		s.Rows = append(s.Rows, rowFor("samples", sampleName(a.theme), "内置歌单 · 离线可播", "list"),
-			rowFor("cloud", "我的网易云歌单", "个人歌单与收藏歌单", "nav-account"),
-			rowFor("recommend", "推荐歌单", "从一张歌单开始", "nav-account"),
-			rowFor("daily", "每日推荐", "今天听什么", "nav-account"),
-			rowFor("likes", "我喜欢的音乐", "只收藏自己想留下的", "nav"),
-			rowFor("recent", "最近播放", "继续上一次的节奏", "nav"),
-			rowFor("create", "新建本地歌单", "无需登录", "nav"))
+		s.Rows = []nativeRow{
+			rowFor("likes", "我喜欢的音乐", fmt.Sprintf("%d 首", len(a.likeIDs())), "nav"),
+			rowFor("recent", "最近播放", fmt.Sprintf("%d 首", len(a.tracks(a.prefs.Recent))), "nav"),
+			rowFor("daily", "每日推荐", "", "nav-account"),
+			rowFor("recommend", "推荐歌单", "", "nav-account"),
+			rowFor("cloud", "我的网易云歌单", "", "nav-account"),
+		}
 		s.Rows = append(s.Rows, a.mixRows()...)
-		s.Tracks = a.tracks(a.prefs.Recent[:min(4, len(a.prefs.Recent))])
 	case "list":
 		if m, ok := a.collection(a.playlist); ok {
 			s.Playlist = m.Name
-			s.Notice = m.Note
+			if s.Notice == "" {
+				s.Notice = m.Note
+			}
 			s.Tracks = a.tracks(m.Songs)
 			if len(s.Tracks) > 0 {
 				s.Rows = []nativeRow{rowFor(m.ID, "播放全部", "按当前歌单顺序播放", "play-list")}
@@ -219,7 +242,11 @@ func (a *nativeApp) refresh() {
 	case "recent":
 		s.Tracks = a.tracks(a.prefs.Recent)
 	case "result":
-		s.Tracks = a.searchRows
+		for _, r := range a.searchRows {
+			if t, ok := a.track(r.ID); ok {
+				s.Tracks = append(s.Tracks, t)
+			}
+		}
 		s.Busy = a.searchBusy
 	case "empty":
 		s.Busy = a.searchBusy
@@ -235,21 +262,50 @@ func (a *nativeApp) refresh() {
 		s.Tracks = a.tracks([]string{a.current})
 	case "song":
 		s.Tracks = a.tracks([]string{a.selected})
-		s.Rows = []nativeRow{rowFor(a.selected, "播放或选择来源", "", "play"), rowFor(a.selected, "喜欢 / 取消喜欢", "", "favorite"), rowFor(a.selected, "加入播放队列", "", "enqueue"),
-			rowFor("add", "添加到本地歌单", "", "nav"), rowFor("source", "查看来源", "", "sources")}
+		if len(s.Tracks) == 0 {
+			s.Problem = "这首歌已不在曲库中"
+			break
+		}
+		t := s.Tracks[0]
+		label := "立即播放"
+		if t.ID == a.current {
+			label = "打开正在播放"
+		} else if !t.Playable || strings.HasPrefix(t.ID, "d:") {
+			label = "播放或选择来源"
+		}
+		like := "加入我喜欢"
+		if t.Liked {
+			like = "取消喜欢"
+		}
+		s.Rows = []nativeRow{rowFor(t.ID, label, "", "play"), rowFor(t.ID, like, "", "favorite")}
+		if t.ID != a.current && a.sourceFor(t.ID) != "" {
+			s.Rows = append(s.Rows, rowFor(t.ID, "下一首播放", "不打断当前歌曲", "play-next"))
+			if !slices.Contains(a.queue, t.ID) {
+				s.Rows = append(s.Rows, rowFor(t.ID, "加入队尾", "", "enqueue"))
+			}
+		}
+		s.Rows = append(s.Rows, rowFor("add", "添加到本地歌单", "", "nav"), rowFor("source", "查看来源", "", "sources"))
 		if strings.HasPrefix(a.selected, "l:") {
-			s.Rows = append(s.Rows, rowFor(a.selected, "从本地曲库移除", "需再次确认，不修改原文件", "remove-local"))
+			s.Rows = append(s.Rows, rowFor(a.selected, "从本地曲库移除", "只移除应用内副本，可撤销", "remove-local"))
 		}
 	case "add":
 		for _, m := range a.prefs.Mixes {
-			s.Rows = append(s.Rows, rowFor(m.ID, m.Name, "添加选中的曲目", "add-to"))
+			r := rowFor(m.ID, m.Name, fmt.Sprintf("%d / 50 首", len(a.tracks(m.Songs))), "add-to")
+			r.On = slices.Contains(m.Songs, a.selected)
+			if r.On {
+				r.Note = "已在歌单中"
+			}
+			s.Rows = append(s.Rows, r)
 		}
 	case "local":
 		s.Rows = []nativeRow{rowFor("import", "导入文件", "添加音频或从自有视频提取", "nav")}
 		for _, x := range a.local.Songs {
-			s.Tracks = append(s.Tracks, a.localTrack(x))
+			if "l:"+x.ID != a.hidden {
+				s.Tracks = append(s.Tracks, a.displayTrack(a.localTrack(x)))
+			}
 		}
 		if a.local.ReadOnly() {
+			s.Rows = nil
 			s.Problem = localmedia.ErrLibraryReadOnly.Error()
 		}
 	case "import":
@@ -263,10 +319,18 @@ func (a *nativeApp) refresh() {
 	case "login":
 		s.Busy = a.authBusy
 	case "settings":
-		s.Rows = []nativeRow{rowFor("login", "网易云授权", "扫码登录、查看状态或退出", "nav"), rowFor("plugins", "播放来源", "管理搜索与备选来源", "nav"),
-			rowFor("connection", "连接间奏服务", "可选，用于正式搜索和网易云授权", "nav"), rowFor("local", "本地曲库", "导入、播放与收藏", "tab")}
+		login := "尚未授权"
+		if s.Auth == "connected" || s.Auth == "demo-connected" {
+			login = "已连接 · " + s.Handle
+		} else if s.Demo {
+			login = "体验模拟扫码"
+		}
+		s.Rows = []nativeRow{rowFor("login", "网易云授权", login, "nav"), rowFor("plugins", "播放来源", fmt.Sprintf("已开启 %d 个来源", len(sources.Providers())-len(a.prefs.Disabled)), "nav")}
+		if !s.Demo || s.Configured {
+			s.Rows = append(s.Rows, rowFor("connection", "连接间奏服务", "用于在线搜索与网易云授权", "nav"))
+		}
 		for _, t := range catalog.All() {
-			r := rowFor(string(t.Key), t.Name, "立即预览并固定主题", "theme")
+			r := rowFor(string(t.Key), t.Name, "", "theme")
 			r.On = string(t.Key) == a.theme
 			s.Rows = append(s.Rows, r)
 		}
@@ -294,7 +358,26 @@ func (a *nativeApp) refresh() {
 }
 func (a *nativeApp) action(kind, id string) {
 	a.notice = ""
+	a.problem = ""
+	if slices.Contains([]string{"play-list", "enqueue", "play-next", "dequeue", "clear-recent", "add-to"}, kind) && !a.commitFavorite() {
+		return
+	}
 	switch kind {
+	case "commands":
+		a.showCommands()
+	case "undo":
+		a.undo()
+	case "dismiss":
+		a.settleMessage()
+		a.refresh()
+	case "retry-search":
+		a.search(a.query, a.filter, false)
+	case "retry-source":
+		a.openSources()
+	case "retry-play":
+		a.playErr = ""
+		a.p.set(true)
+		a.updatePlayer("")
 	case "nav":
 		a.navTo(id)
 	case "tab":
@@ -323,10 +406,15 @@ func (a *nativeApp) action(kind, id string) {
 			a.fail("这张歌单没有可在间奏播放的授权音频")
 			return
 		}
+		a.settleMessage()
 		a.queue = queue
 		a.selected = queue[0]
 		a.pick(a.sourceFor(queue[0]))
 	case "play":
+		if id == a.current && (a.route == "song" || a.route == "queue") {
+			a.navTo("player")
+			return
+		}
 		if a.route == "queue" {
 			p := a.sourceFor(id)
 			if p != "" {
@@ -365,107 +453,69 @@ func (a *nativeApp) action(kind, id string) {
 	case "source-info":
 		a.notice = "此条目没有可在间奏中播放的授权音频。"
 		a.refresh()
-	case "enqueue":
-		if _, ok := a.track(id); ok {
-			if p := a.sourceFor(id); p == "" {
-				a.fail("这首曲目当前没有可用音源")
-				return
-			}
-			if !slices.Contains(a.queue, id) {
-				a.queue = append(a.queue, id)
-			}
-			a.notice = "已加入下一轮播放"
-			a.refresh()
-		}
-	case "dequeue":
-		a.queue = slices.DeleteFunc(a.queue, func(x string) bool { return x == id })
-		a.refresh()
+	case "enqueue", "play-next", "dequeue":
+		a.editQueue(kind, id)
 	case "account-reload":
 		a.reloadAccount(id)
 	case "clear-recent":
-		a.prefs.Recent = nil
-		a.save()
-		a.refresh()
+		a.clearHistory()
 	case "add-to":
-		for i := range a.prefs.Mixes {
-			m := &a.prefs.Mixes[i]
-			if m.ID == id && !slices.Contains(m.Songs, a.selected) && len(m.Songs) < 50 {
-				if _, ok := a.track(a.selected); ok {
-					m.Songs = append(m.Songs, a.selected)
-					a.save()
-				}
-			}
-			if m.ID == id {
-				a.list(id)
-				a.notice = "已加入歌单"
-				a.refresh()
-				return
-			}
-		}
+		a.addToMix(id)
 	case "remove-local":
-		if a.notice == "" && a.problem != "再次点击移除以确认；原文件不会受影响" {
-			a.fail("再次点击移除以确认；原文件不会受影响")
-			return
-		}
-		if a.importing {
-			a.fail("文件正在导入，请稍候")
-			return
-		}
-		if !strings.HasPrefix(id, "l:") {
-			return
-		}
-		if err := a.local.Remove(id[2:]); err != nil {
-			a.fail(localmedia.PublicError(err).Error())
-			return
-		}
-		a.queue = slices.DeleteFunc(a.queue, func(x string) bool { return x == id })
-		if a.current == id {
-			a.p.stopCurrent()
-			a.current = ""
-			for _, next := range slices.Clone(a.queue) {
-				if a.assign(next, a.sourceFor(next), false, false) {
-					break
-				}
-			}
-			if a.current == "" {
-				theme, ok := catalog.ThemeFor(catalog.Style(a.theme))
-				if ok {
-					a.loadSamples(theme)
-				}
-			}
-		}
-		a.navTo("local")
+		a.removeLocal(id)
 	case "theme":
 		if _, ok := catalog.ThemeFor(catalog.Style(id)); ok {
+			oldTheme, oldFixed := a.theme, a.prefs.Fixed
 			a.prefs.Fixed = catalog.Style(id)
 			a.theme = id
-			a.save()
+			if !a.save() {
+				a.theme, a.prefs.Fixed = oldTheme, oldFixed
+			}
 			a.refresh()
 		}
 	case "random":
+		oldTheme, oldFixed := a.theme, a.prefs.Fixed
 		a.prefs.Fixed = ""
 		t, err := catalog.Pick(catalog.Style(a.theme))
 		if err == nil {
 			a.theme = string(t.Key)
 		}
-		a.save()
+		if !a.save() {
+			a.theme, a.prefs.Fixed = oldTheme, oldFixed
+		}
 		a.refresh()
 	case "plugin":
 		if !slices.Contains([]string{"netease", "youtube", "bilibili"}, id) {
 			return
 		}
+		old := slices.Clone(a.prefs.Disabled)
 		if a.allowed(id) {
 			a.prefs.Disabled = append(a.prefs.Disabled, id)
 		} else {
 			a.prefs.Disabled = slices.DeleteFunc(a.prefs.Disabled, func(s string) bool { return s == id })
 		}
-		a.save()
+		if !a.save() {
+			a.prefs.Disabled = old
+		} else {
+			a.resetSearch()
+		}
 		a.refresh()
 	case "mode":
+		if id != "demo" && id != "live" {
+			return
+		}
+		old := a.prefs.Demo
 		a.prefs.Demo = id == "demo"
-		a.searchEpoch++
-		a.searchBusy = false
-		a.save()
+		if !a.save() {
+			a.prefs.Demo = old
+		} else if old != a.prefs.Demo {
+			a.resetSearch()
+			a.accountEpoch++
+			a.authBusy = false
+			if !a.prefs.Demo {
+				a.resumeAuth()
+			}
+		}
 		a.refresh()
 	case "import-confirm":
 		a.onlyVideo = !a.onlyVideo
@@ -489,7 +539,9 @@ func (a *nativeApp) action(kind, id string) {
 func (a *nativeApp) submit(kind, text, ext string) {
 	switch kind {
 	case "search":
-		a.search(text, ext, false)
+		if !a.command(text, ext) {
+			a.search(text, ext, false)
+		}
 	case "connection":
 		a.setConnection(text, ext, false)
 	case "create":
@@ -508,11 +560,15 @@ func (a *nativeApp) submit(kind, text, ext string) {
 		}
 		id := fmt.Sprintf("user:%d", len(a.prefs.Mixes)+1)
 		m := nativeCollection{ID: id, Name: name, Note: "本地歌单"}
-		if slices.Contains(a.nav, "add") && a.selected != "" {
+		if len(a.nav) > 0 && a.nav[len(a.nav)-1].route == "add" && a.selected != "" {
 			m.Songs = []string{a.selected}
 		}
 		a.prefs.Mixes = append(a.prefs.Mixes, m)
-		a.save()
+		if !a.save() {
+			a.prefs.Mixes = a.prefs.Mixes[:len(a.prefs.Mixes)-1]
+			a.refresh()
+			return
+		}
 		a.list(id)
 	}
 }

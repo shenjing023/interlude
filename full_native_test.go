@@ -176,6 +176,7 @@ func TestNativeLocalImportAndExtract(t *testing.T) {
 	if len(app.Query("id:import-video")) != 0 {
 		t.Fatal("saw extraction before rights confirmation")
 	}
+	app.Press("id:video-options")
 	app.Press("id:import-consent")
 	app.Press("id:import-video")
 	app.WaitFor("text:彩条", 6*time.Second)
@@ -201,10 +202,26 @@ func TestNativeLocalImportAndExtract(t *testing.T) {
 		m.action("now-song", "")
 		m.action("remove-local", m.current)
 	})
-	if len(m.local.Songs) != 2 || !m.p.playing {
-		t.Fatal("first click removed the media")
+	if len(m.local.Songs) != 2 || m.hidden != "l:"+song.ID || m.p.playing || len(app.Query("id:track-l:"+song.ID)) != 0 {
+		t.Fatal("removed song must be hidden but not destroyed before undo expires")
 	}
-	runState(app, m, func() { m.action("remove-local", m.current) })
+	app.Press("id:undo")
+	app.Find("id:track-l:" + song.ID)
+	if m.current != "l:"+song.ID || m.p.playing || !slices.Equal(m.queue, []string{m.current}) {
+		t.Fatal("undo should restore the original paused selection")
+	}
+	runState(app, m, func() {
+		m.queue = []string{m.current}
+		m.action("remove-local", m.current)
+		m.settleMessage()
+		m.refresh()
+	})
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("private copy was not deleted after the undo window")
+	}
+	if data, err := os.ReadFile(videoFile); err != nil || !bytes.Equal(data, original) {
+		t.Fatal("remove changed the original file")
+	}
 	if len(m.local.Songs) != 1 || m.p.playing || !strings.HasPrefix(m.current, "s:") {
 		t.Fatal("removing current last queue item did not select a paused offline fallback")
 	}

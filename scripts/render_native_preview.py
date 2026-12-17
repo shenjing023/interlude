@@ -26,7 +26,7 @@ def main():
     args=parser.parse_args()
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     c=canvas.Canvas(str(args.output),pagesize=A4,pageCompression=1)
-    c.setTitle("间奏 0.6.0 | 七款主题与 25 页运行预览")
+    c.setTitle("间奏 0.7.0 | 交互改进、七款主题与 25 页运行预览")
     c.setAuthor("Interlude")
     w,h=A4
     paper=colors.HexColor("#171d21")
@@ -37,6 +37,22 @@ def main():
         ("PLAYER THEMES","七款原生播放器",[(name,f"theme-{i+1}-{name}.jpg") for i,name in enumerate(THEMES)]),
         ("APP PAGES","完整页面与状态",[(title,"page-"+key+".jpg") for key,title in PAGES]),
     ]
+    if (args.captures/"ux-commands.jpg").exists():
+        groups=[
+            ("01  /  LISTEN","间奏 0.7.0：从首页到指令",[
+                ("一键播放或打开歌单","page-home.jpg"),("搜索栏输入 /","ux-commands.jpg")]),
+            ("02  /  QUEUE","不打断正在听的歌",[
+                ("下一首播放","ux-next-action.jpg"),("队列同步显示下一首","ux-queued.jpg")]),
+            ("03  /  UNDO","先操作，再决定是否撤销",[
+                ("收藏反馈不挡封面","ux-player-undo.jpg"),("队列移除后可复原","ux-queue-undo.jpg"),
+                ("清空记录后可撤销","ux-history-undo.jpg"),("最近播放列表","page-recent.jpg")]),
+            ("04  /  SEARCH","需要时再展开",[
+                ("展开来源筛选","ux-filters.jpg"),("本地无结果，改搜全部","ux-local-empty.jpg"),
+                ("未连接时显示下一步","ux-login-unconfigured.jpg"),("可退回本地搜索","ux-service-error.jpg"),
+                ("默认只突出音频导入","page-import.jpg"),("展开并确认处理权限","ux-video-consent.jpg")]),
+            ("05  /  RETURN","收起播放器，回到原处",[
+                ("进入播放器前","ux-small-scrolled.jpg"),("返回后保留滚动位置","ux-small-return.jpg")]),
+        ]+groups
     n=0
     for slug,group,items in groups:
         for i in range(0,len(items),2):
@@ -49,11 +65,12 @@ def main():
                 x=34+j*270
                 c.setFillColor(warm);c.setFont("STSong-Light",19);c.drawString(x,h-124,title)
                 c.drawImage(str(args.captures/file),x,h-700,248,536,mask="auto",preserveAspectRatio=True)
-                c.setFillColor(faint);c.setFont("Helvetica",9);c.drawString(x,h-724,f"{i+j+1:02d} / {len(items):02d}   ·   390 × 844")
+                dimensions="320 × 568" if file.startswith("ux-small-") else "390 × 844"
+                c.setFillColor(faint);c.setFont("Helvetica",9);c.drawString(x,h-724,f"{i+j+1:02d} / {len(items):02d}   ·   {dimensions}")
             if len(items[i:i+2])==1:
                 c.setFillColor(accent);c.setFont("STSong-Light",16);c.drawString(304,h-175,"在间奏，先好好听歌。")
             c.setFillColor(faint);c.setFont("STSong-Light",11)
-            c.drawString(34,54,"NSGo 同源构建 · 手机尺寸网页实测截图 · 非 Android 真机录屏")
+            c.drawString(34,54,"NSGo 同源构建 / 手机尺寸网页实测截图 / 非 Android 真机截图")
             c.setFont("Helvetica",11);c.drawRightString(w-33,54,f"{n:02d}")
             c.showPage()
     c.save()

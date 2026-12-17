@@ -51,6 +51,10 @@ type nativeCollection struct {
 	Songs          []string
 }
 type nativeScreen struct {
+	ListID, ActiveTab, Feedback, Current, NextTitle                                            string
+	CanUndo                                                                                    bool
+	Prompt, QueueSize                                                                          int
+	Disabled                                                                                   []string
 	Route, Theme, Problem, Query, Filter, Notice, Selected, Playlist, Auth, Handle, QR, Server string
 	CanBack, Demo, Configured, Busy, Random, Confirmed, HasMore                                bool
 	Rows                                                                                       []nativeRow
@@ -76,7 +80,11 @@ type nativeApp struct {
 	screen                                                    *core.Signal[*nativeScreen]
 	player                                                    *core.Signal[*nativePlayback]
 	path, route, theme                                        string
-	nav                                                       []string
+	nav                                                       []nativeLocation
+	message                                                   *feedback
+	pending                                                   *pendingFavorite
+	hidden                                                    string
+	prompt                                                    int
 	prefs                                                     nativePrefs
 	local                                                     *localmedia.Library
 	selected, playlist, current, currentSource, query, filter string
@@ -146,9 +154,10 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	a.loadSamples(theme)
 	cx.SetAppearance(core.AppearanceDark)
 	cx.SetStatusBar(core.StatusBarSetting{Foreground: core.StatusBarLight})
-	cx.Cleanup(func() { a.cancel(); a.p.closePlayer() })
+	cx.Cleanup(func() { a.closeEdits(); a.cancel(); a.p.closePlayer() })
 	cx.OnMediaCommand(a.p.media)
 	cx.OnBackPress(a.back)
+	a.shortcuts()
 	audio.OnRouteChange(cx, func(r audio.RouteChange) {
 		if r == audio.DeviceUnavailable && a.p.playing {
 			a.p.media(core.MediaCommand{Kind: core.MediaPause})
@@ -158,17 +167,23 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	a.refresh()
 	return a
 }
-func (a *nativeApp) save() {
+func (a *nativeApp) save() bool {
 	if a.path == "" {
-		return
+		return true
 	}
 	b, err := json.Marshal(a.prefs)
+	if err == nil && !state.ValidPrefs(b) {
+		a.notice = "本地存储空间已满，未保存更改"
+		return false
+	}
 	if err == nil {
 		err = state.Write(a.path, state.Local{LastTheme: catalog.Style(a.theme), Prefs: b})
 	}
 	if err != nil {
-		a.notice = "偏好暂时无法保存"
+		a.notice = "无法写入本地存储，请检查可用空间"
+		return false
 	}
+	return true
 }
 func (a *nativeApp) loadSamples(t catalog.Theme) {
 	a.queue = nil
@@ -183,10 +198,12 @@ func (a *nativeApp) navTo(route string) {
 	if !slices.Contains(nativeRoutes, route) || route == a.route {
 		return
 	}
-	if route == "home" {
-		a.nav = nil
-	} else if len(a.nav) < 32 {
-		a.nav = append(a.nav, a.route)
+	a.push(route)
+	if route != "search" {
+		a.prompt = 0
+	}
+	if a.route == "import" {
+		a.onlyVideo = false
 	}
 	if slices.Contains([]string{"result", "empty"}, a.route) && route != "search" && route != "source" && route != "song" {
 		a.searchEpoch++
@@ -205,7 +222,12 @@ func (a *nativeApp) back() bool {
 		a.searchEpoch++
 		a.searchBusy = false
 	}
-	a.route = a.nav[len(a.nav)-1]
+	if a.route == "import" {
+		a.onlyVideo = false
+	}
+	a.prompt = 0
+	loc := a.nav[len(a.nav)-1]
+	a.route, a.selected, a.playlist = loc.route, loc.selected, loc.playlist
 	a.nav = a.nav[:len(a.nav)-1]
 	a.problem = ""
 	a.notice = ""
@@ -219,8 +241,10 @@ func (a *nativeApp) tab(route string) {
 	a.searchEpoch++
 	a.searchBusy = false
 	a.nav = nil
+	a.prompt = 0
+	a.onlyVideo = false
 	if route != "home" {
-		a.nav = []string{"home"}
+		a.nav = []nativeLocation{{route: "home"}}
 	}
 	a.route = route
 	a.problem = ""
@@ -244,6 +268,13 @@ func (a *nativeApp) localTrack(s localmedia.Song) nativeTrack {
 	return nativeTrack{ID: "l:" + s.ID, Title: s.Title, Artist: "本地媒体", Note: "已导入", Source: "local", Seconds: int(s.LengthMS / 1000), Art: 2, Liked: s.Liked, Playable: true}
 }
 func (a *nativeApp) track(id string) (nativeTrack, bool) {
+	if id == "" || id == a.hidden {
+		return nativeTrack{}, false
+	}
+	t, ok := a.rawTrack(id)
+	return a.displayTrack(t), ok
+}
+func (a *nativeApp) rawTrack(id string) (nativeTrack, bool) {
 	if t, ok := a.remoteTrack[id]; ok {
 		t.Liked = slices.Contains(a.prefs.Likes, id)
 		return t, true
@@ -293,6 +324,9 @@ func (a *nativeApp) tracks(ids []string) []nativeTrack {
 	return r
 }
 func (a *nativeApp) asset(id, provider string) (uri string, ok bool) {
+	if id == a.hidden {
+		return "", false
+	}
 	switch {
 	case strings.HasPrefix(id, "d:"):
 		data, found := demoflow.Resolve(demoflow.Pick{ID: id[2:], Source: provider})
@@ -348,12 +382,15 @@ func (a *nativeApp) assign(id, source string, play, record bool) bool {
 	return true
 }
 func (a *nativeApp) record(id string) {
+	before := a.prefs.Recent
 	last := slices.DeleteFunc(slices.Clone(a.prefs.Recent), func(t string) bool { return t == id })
 	a.prefs.Recent = append([]string{id}, last...)
 	if len(a.prefs.Recent) > 60 {
 		a.prefs.Recent = a.prefs.Recent[:60]
 	}
-	a.save()
+	if !a.save() {
+		a.prefs.Recent = before
+	}
 }
 func (a *nativeApp) updatePlayer(problem string) {
 	if problem != "" {
@@ -370,6 +407,9 @@ func (a *nativeApp) updatePlayer(problem string) {
 	a.player.Set(&nativePlayback{Track: t, Position: a.p.position.Seconds(), Duration: a.p.activeDuration().Seconds(), Playing: a.p.playing, Lyrics: lyrics, Problem: a.playErr})
 }
 func (a *nativeApp) sourceFor(id string) string {
+	if id == a.hidden || strings.HasPrefix(id, "r:") {
+		return ""
+	}
 	if !strings.HasPrefix(id, "d:") {
 		return "local"
 	}
@@ -420,6 +460,9 @@ func (a *nativeApp) play(id string) {
 		p := a.filter
 		if a.route != "result" || p == "all" || p == "" {
 			p = "netease"
+			if last := a.lastSources[id]; last != "" && a.allowed(last) {
+				p = last
+			}
 		}
 		if t.From[p] == demoflow.Play && a.allowed(p) {
 			a.pick(p)
@@ -429,7 +472,6 @@ func (a *nativeApp) play(id string) {
 		return
 	}
 	if a.assign(id, "local", true, true) {
-		a.playErr = ""
 		a.navTo("player")
 		a.updatePlayer("")
 		a.refresh()
@@ -439,6 +481,10 @@ func (a *nativeApp) play(id string) {
 }
 func (a *nativeApp) openSources() {
 	if len(a.sourceRows()) == 0 {
+		if a.route == "blocked" {
+			a.fail("仍然没有可用来源，请试试其他版本")
+			return
+		}
 		a.navTo("blocked")
 	} else {
 		a.navTo("source")
@@ -450,7 +496,6 @@ func (a *nativeApp) pick(id string) {
 		a.fail("没有可播放的授权音频")
 		return
 	}
-	a.playErr = ""
 	if strings.HasPrefix(track, "d:") && id != "netease" && a.route == "source" {
 		a.navTo("fallback")
 	} else {
@@ -465,35 +510,6 @@ func (a *nativeApp) seek(f float64) {
 	}
 	a.p.media(core.MediaCommand{Kind: core.MediaSeek, Position: time.Duration(f * float64(a.p.activeDuration()))})
 }
-func (a *nativeApp) favorite(id string) {
-	t, ok := a.track(id)
-	if !ok {
-		return
-	}
-	if strings.HasPrefix(id, "l:") {
-		if a.importing {
-			a.fail("文件正在导入，请稍候")
-			return
-		}
-		if err := a.local.Like(id[2:]); err != nil {
-			a.fail(localmedia.PublicError(err).Error())
-			return
-		}
-	} else {
-		if t.Liked {
-			a.prefs.Likes = slices.DeleteFunc(a.prefs.Likes, func(s string) bool { return s == id })
-			a.prefs.Saved = slices.DeleteFunc(a.prefs.Saved, func(x nativeTrack) bool { return x.ID == id })
-		} else if len(a.prefs.Likes) < 100 {
-			a.prefs.Likes = append(a.prefs.Likes, id)
-			if strings.HasPrefix(id, "r:") && len(a.prefs.Saved) < 50 {
-				a.prefs.Saved = append(a.prefs.Saved, t)
-			}
-		}
-		a.save()
-	}
-	a.updatePlayer("")
-	a.refresh()
-}
 func (a *nativeApp) importFile(video bool) {
 	if a.importing {
 		return
@@ -505,6 +521,12 @@ func (a *nativeApp) importFile(video bool) {
 	if video && !a.onlyVideo {
 		a.fail("请先确认有权处理这份视频")
 		return
+	}
+	if !a.commitFavorite() {
+		return
+	}
+	if a.hidden != "" {
+		a.settleMessage()
 	}
 	a.importing = true
 	a.problem = ""
@@ -535,9 +557,10 @@ func (a *nativeApp) importFile(video bool) {
 					a.problem = localmedia.PublicError(e).Error()
 				} else {
 					a.local = copy
-					a.notice = "已导入本地音频"
 					a.onlyVideo = false
-					a.navTo("local")
+					if a.route == "import" {
+						a.tab("local")
+					}
 					a.notice = "已导入本地音频"
 				}
 				a.refresh()
@@ -569,16 +592,8 @@ func init() {
 		"action":       func(cx *core.Scope, kind, id string) { fullKey.Use(cx).action(kind, id) },
 		"submit":       func(cx *core.Scope, kind, text, extra string) { fullKey.Use(cx).submit(kind, text, extra) },
 		"seek":         func(cx *core.Scope, fraction float64) { fullKey.Use(cx).seek(fraction) },
-		"toggle": func(cx *core.Scope) {
-			a := fullKey.Use(cx)
-			a.playErr = ""
-			a.p.media(core.MediaCommand{Kind: core.MediaTogglePlayPause})
-			if a.p.playing {
-				a.record(a.current)
-				a.refresh()
-			}
-		},
-		"previous": func(cx *core.Scope) { fullKey.Use(cx).p.media(core.MediaCommand{Kind: core.MediaPrevious}) },
-		"next":     func(cx *core.Scope) { fullKey.Use(cx).p.media(core.MediaCommand{Kind: core.MediaNext}) },
+		"toggle":       func(cx *core.Scope) { fullKey.Use(cx).toggle() },
+		"previous":     func(cx *core.Scope) { fullKey.Use(cx).p.media(core.MediaCommand{Kind: core.MediaPrevious}) },
+		"next":         func(cx *core.Scope) { fullKey.Use(cx).p.media(core.MediaCommand{Kind: core.MediaNext}) },
 	})
 }

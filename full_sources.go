@@ -72,8 +72,7 @@ func (a *nativeApp) setConnection(url, code string, clear bool) {
 	old := a.device
 	a.device = d
 	a.accountEpoch++
-	a.searchEpoch++
-	a.searchBusy = false
+	a.resetSearch()
 	a.authBusy = false
 	a.authStatus = "signed-out"
 	a.authURL = ""
@@ -123,15 +122,21 @@ func (a *nativeApp) authorization(kind string) {
 				a.demoAuth = "demo-expired"
 			} else {
 				a.prefs.DemoSigned = true
-				a.save()
-				a.demoAuth = "demo-connected"
+				if a.save() {
+					a.demoAuth = "demo-connected"
+				} else {
+					a.prefs.DemoSigned = false
+				}
 			}
 		case "auth-cancel":
 			a.demoAuth = "demo-cancelled"
 		case "auth-logout":
 			a.prefs.DemoSigned = false
-			a.demoAuth = "signed-out"
-			a.save()
+			if a.save() {
+				a.demoAuth = "signed-out"
+			} else {
+				a.prefs.DemoSigned = true
+			}
 		}
 		a.refresh()
 		return
@@ -348,13 +353,20 @@ func (a *nativeApp) addYouTube(t sources.Video) nativeTrack {
 	a.remoteTrack[id] = v
 	return v
 }
+func (a *nativeApp) resetSearch() {
+	a.searchEpoch++
+	a.searchBusy = false
+	a.searchRows = nil
+	a.searchNext = ""
+	a.filter = "all"
+}
 func (a *nativeApp) search(raw, filter string, appendPage bool) {
 	q, e := sources.Query(raw)
 	if e != nil {
 		a.fail(e.Error())
 		return
 	}
-	if !slices.Contains([]string{"all", "netease", "youtube", "bilibili"}, filter) {
+	if !slices.Contains([]string{"all", "local", "netease", "youtube", "bilibili"}, filter) {
 		filter = "all"
 	}
 	a.searchEpoch++
@@ -376,8 +388,30 @@ func (a *nativeApp) search(raw, filter string, appendPage bool) {
 	} else {
 		a.route = "result"
 	}
+	needle := strings.ToLower(q)
+	if (filter == "all" || filter == "local") && !appendPage {
+		for _, item := range a.local.Songs {
+			if id := "l:" + item.ID; id != a.hidden && strings.Contains(strings.ToLower(item.Title), needle) {
+				a.searchRows = append(a.searchRows, a.displayTrack(a.localTrack(item)))
+			}
+		}
+	}
+	if filter == "local" {
+		if a.local.ReadOnly() {
+			a.fail("曲库索引无法读取，原音频仍保留")
+			return
+		}
+		if len(a.searchRows) == 0 {
+			a.route = "empty"
+		}
+		a.refresh()
+		return
+	}
+	if filter != "all" && !a.allowed(filter) {
+		a.fail("这个来源已停用，可以在设置中开启")
+		return
+	}
 	if a.prefs.Demo {
-		needle := strings.ToLower(q)
 		for _, t := range demoflow.All().Songs {
 			if !strings.Contains(strings.ToLower(t.Title+" "+t.Artist), needle) {
 				continue
@@ -401,17 +435,18 @@ func (a *nativeApp) search(raw, filter string, appendPage bool) {
 		a.refresh()
 		return
 	}
-	if filter != "all" && !a.allowed(filter) {
-		a.fail("这个来源已停用，可以在设置中开启")
-		return
-	}
 	if filter == "bilibili" {
 		a.notice = "B 站当前仅提供官方搜索入口，不返回未授权的音频流"
 		a.refresh()
 		return
 	}
 	if !a.device.Valid() {
-		a.fail("正式搜索需要连接间奏服务。也可在设置中切换演示")
+		if len(a.searchRows) > 0 {
+			a.notice = "当前只显示本地结果，连接服务后可在线搜索"
+			a.refresh()
+		} else {
+			a.fail("尚未连接在线服务。可以连接服务，或只搜本地曲库")
+		}
 		return
 	}
 	actions := []string{}

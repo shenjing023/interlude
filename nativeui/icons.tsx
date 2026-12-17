@@ -1,7 +1,7 @@
 import { Canvas } from "nsgo";
 import type { CanvasRenderingContext2D as Draw } from "nsgo";
 
-export type Glyph = "down" | "up" | "heart" | "forward" | "backward" | "power" | "sound";
+export type Glyph = "down" | "up" | "heart" | "forward" | "backward" | "power" | "sound" | "left" | "right" | "close" | "more" | "plus" | "home" | "search" | "local" | "settings" | "queue" | "clock" | "today" | "album" | "cloud" | "account" | "connect";
 
 function triangle(c: Draw, a: number, y: number, b: number, yy: number, d: number, y3: number) {
   c.beginPath(); c.moveTo(a, y); c.lineTo(b, yy); c.lineTo(d, y3); c.closePath(); c.fill();
@@ -12,6 +12,45 @@ export function Icon(props: { glyph: Glyph; tint: string; size?: number; filled?
     c.scale(box.width / 24, box.height / 24);
     c.strokeStyle = c.fillStyle = props.tint; c.lineWidth = 1.5; c.lineJoin = "round"; c.lineCap = "round";
     switch (props.glyph) {
+    case "left":
+    case "right":
+      if(props.glyph==="left"){c.translate(24,0);c.scale(-1,1)}
+      c.beginPath();c.moveTo(9,5);c.lineTo(16,12);c.lineTo(9,19);c.stroke();break;
+    case "close":
+      c.beginPath();c.moveTo(6,6);c.lineTo(18,18);c.moveTo(18,6);c.lineTo(6,18);c.stroke();break;
+    case "more":
+      [5,12,19].forEach(x=>{c.beginPath();c.arc(x,12,1.45,0,Math.PI*2);c.fill()});break;
+    case "plus":
+      c.beginPath();c.moveTo(4,12);c.lineTo(20,12);c.moveTo(12,4);c.lineTo(12,20);c.stroke();break;
+    case "home":
+      c.beginPath();c.moveTo(3,10);c.lineTo(12,2.8);c.lineTo(21,10);c.lineTo(21,20);c.lineTo(3,20);c.closePath();c.stroke();
+      c.beginPath();c.moveTo(9,16);c.lineTo(15,16);c.stroke();break;
+    case "search":
+      c.beginPath();c.arc(10.5,10.5,7.2,0,Math.PI*2);c.stroke();
+      c.beginPath();c.moveTo(16,16);c.lineTo(21,21);c.stroke();break;
+    case "local":
+      c.beginPath();c.moveTo(4,3);c.lineTo(4,21);c.moveTo(9,3);c.lineTo(9,21);c.moveTo(14,4);c.lineTo(20,20);c.stroke();break;
+    case "settings":
+    case "connect":
+      [7,17].forEach((y,i)=>{const x=i?15:9;c.beginPath();c.moveTo(3,y);c.lineTo(x-3,y);c.moveTo(x+3,y);c.lineTo(21,y);c.stroke();
+      c.beginPath();c.arc(x,y,2.8,0,Math.PI*2);c.stroke()});break;
+    case "queue":
+      [6,12,18].forEach((y,i)=>{c.beginPath();c.moveTo(3,y);c.lineTo(i?12:21,y);c.stroke()});
+      triangle(c,16,11,16,19,22,15);break;
+    case "clock":
+    case "today":
+      c.beginPath();c.arc(12,12,8.9,0,Math.PI*2);c.stroke();
+      if(props.glyph==="clock"){c.beginPath();c.moveTo(12,7);c.lineTo(12,12);c.lineTo(16,14);c.stroke();}
+      else{triangle(c,10,8,10,16,16,12);}break;
+    case "album":
+      c.beginPath();c.roundRect(3,3,18,18,3);c.stroke();
+      c.beginPath();c.arc(12,12,5,0,Math.PI*2);c.stroke();
+      c.beginPath();c.arc(12,12,1.3,0,Math.PI*2);c.fill();break;
+    case "cloud":
+      c.beginPath();c.moveTo(6,18);c.bezierCurveTo(.4,18,1,9,6,10);c.bezierCurveTo(7,2,18,3,18,10);
+      c.bezierCurveTo(23,10,23,18,18,18);c.closePath();c.stroke();break;
+    case "account":
+      c.beginPath();c.arc(12,7,4,0,Math.PI*2);c.stroke();c.beginPath();c.moveTo(4,21);c.bezierCurveTo(4,12,20,12,20,21);c.stroke();break;
     case "down":
       c.beginPath(); c.moveTo(5, 9); c.lineTo(12, 16); c.lineTo(19, 9); c.stroke(); break;
     case "up":

@@ -25,7 +25,7 @@ function Control(p:{id:string;label:string;glyph?:Glyph;word?:string;action:()=>
    :<Text style={{color:p.tint,fontSize:13,fontWeight:"600"}}>{p.word}</Text>}
  </View>;
 }
-export function NativePlayer(p:{theme:string;family:string}){
+export function NativePlayer(p:{theme:string;family:string;hasFeedback?:boolean}){
  const k=()=>p.theme;
  const v=computed(()=>readPlayback());
  const color=()=>themeMeta[k()]||themeMeta.sun;
@@ -132,7 +132,7 @@ export function NativePlayer(p:{theme:string;family:string}){
    onResponderMove={move} onResponderRelease={e=>end(e)} onResponderTerminate={e=>end(e,true)}/>
   <View style={{...row,position:"absolute",top:"3.5%",left:"6%",right:"6%"}}>
    <Control id="back" label="收起播放器" glyph="down" action={back} tint={headerInk()}/>
-   <View style={{alignItems:"center",gap:3,pointerEvents:"none"}}>
+   <View style={{alignItems:"center",gap:3,pointerEvents:"none",opacity:p.hasFeedback?0:1}}>
     <Text testID="player-theme" style={{color:headerInk(),letterSpacing:2.1,fontSize:13,fontWeight:"600"}}>{color().label+" / "+artTitle[k()]}</Text>
     <Text style={{color:headerInk(),opacity:.82,fontSize:9}}>{color().subtitle}</Text>
    </View>
@@ -186,7 +186,8 @@ export function NativePlayer(p:{theme:string;family:string}){
    <Control id="sources" word="来源" label="播放来源" tint={color().fg} action={()=>action("now-source","")}/>
    <Control id="queue" word="队列" label="播放队列" tint={color().fg} action={()=>nav("queue")}/>
   </View>
-  {!!v().problem&&<View style={{position:"absolute",top:67,left:"22%",right:"22%",padding:8,borderRadius:6,backgroundColor:"#552f29"}}>
-    <Text role="alert" style={{color:"#fff3de",fontSize:12,textAlign:"center"}}>{v().problem}</Text></View>}
+  {!!v().problem&&<View testID="player-retry" role="button" accessible={true} accessibilityLabel="播放失败，点此重试" focusable={true}
+   onPress={()=>action("retry-play","")} style={{position:"absolute",top:mechanical()?"48%":"14%",left:"14%",right:"14%",minHeight:46,padding:8,borderRadius:12,justifyContent:"center",backgroundColor:"#552f29"}}>
+    <Text role="alert" style={{color:"#fff3de",fontSize:14,textAlign:"center"}}>无法播放 · 点此重试</Text></View>}
  </View>;
 }
