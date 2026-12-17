@@ -1,7 +1,7 @@
 name: 间奏
 id: com.shenjing023.interlude.native
-version: 0.6.0
-build_number: 7
+version: 0.6.1
+build_number: 8
 icon:
   png: assets/Icon.png
 launch_screen:
@@ -30,7 +30,6 @@ build:
     - nsgo_nospeak
     - nsgo_nowebview
     - nsgo_noglass
-    - nsgo_noimagedecode
 plugins:
   github.com/nsgo-dev/nsgo-tsx/cmd/nsgo-tsx:
     status_bar:

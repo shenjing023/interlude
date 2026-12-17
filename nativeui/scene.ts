@@ -1,3 +1,4 @@
+import { Path2D } from "nsgo";
 import type { CanvasRenderingContext2D as Draw } from "nsgo";
 
 export const skyWidth = 360;
@@ -18,48 +19,20 @@ export function getSun(p: number, palette: number) {
 }
 export function sunProgress(x: number) { return clamp((x / skyWidth - .145) / .71); }
 
-function seeded(seed: number) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+const cloudRandom=(()=>{let seed=57;const r=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
+ for(let i=0;i<68*3;i++)r();return r;})();
+const clouds=Array.from({length:44},()=>[cloudRandom()*430-54,100+cloudRandom()*172,9+cloudRandom()*93,.26+cloudRandom()*.95,cloudRandom()]);
+let cloudPaths:Path2D[]|undefined;
+function sheets(){
+ if(!cloudPaths){
+  cloudPaths=[new Path2D(),new Path2D()];
+  for(const [x,y,w,h,k] of clouds)cloudPaths[k>.55?0:1].rect(x,y,w,h);
+ }
+ return cloudPaths;
 }
-
-const random = seeded(57);
-const stars = Array.from({ length: 68 }, () => [random() * 360, random() * 173, .16 + random() * .52]);
-const clouds = Array.from({ length: 44 }, () => [
-  random() * 430 - 54, 100 + random() * 172, 9 + random() * 93, .26 + random() * .95, random(),
-]);
-const waves = Array.from({ length: 255 }, () => [
-  random() * 380 - 10, Math.pow(random(), 1.65), 2 + random() * 13, random(), random(),
-]);
-const glints = Array.from({ length: 108 }, () => [
-  Math.pow(random(), 2), random() + random() - 1, 1 + random() * 14, random(), random(),
-]);
-const ridges = [
-  [295, 360, 171, 45, -1, 7, .43], [298, 0, 108, 28, 1, 7, .58],
-  [304, 360, 124, 39, -1, 7, .84], [317, 0, 81, 35, 1, 7, 1],
-  [338, 360, 80, 54, -1, 8, 1], [381, 0, 57, 51, 1, 9, 1],
-];
 
 function circle(c: Draw, x: number, y: number, r: number, fill: string) {
   c.beginPath(); c.arc(x, y, r, 0, TAU); c.fillStyle = fill; c.fill();
-}
-
-function ridge(c: Draw, shape: number[], color: string) {
-  const [base, x, width, height, dir, layer, alpha] = shape;
-  const r = seeded(Math.floor(base));
-  c.beginPath();
-  c.moveTo(x, base);
-  for (let i = 0; i <= 36; i++) {
-    const f = i / 36;
-    const edge = .081 * Math.sin(f * 13.8) + .026 * Math.sin(f * 27) + .01 * Math.sin(f * 54);
-    const y = height * ((1 - f) ** .7 * (1 + edge) + Math.sin(f * 5) * .064) + r() * (layer >= 8 ? 2 : 1);
-    c.lineTo(x + i / 36 * width * dir, base - Math.max(0, y));
-  }
-  c.lineTo(x + width * dir, base);
-  c.closePath();
-  c.globalAlpha = alpha;
-  c.fillStyle = color;
-  c.fill();
-  c.globalAlpha = 1;
 }
 
 // Draws the same sun path and three palettes as the approved design with
@@ -83,19 +56,14 @@ export function paintSun(c: Draw, p: number, art: number, t: number) {
   c.fillRect(0, 0, skyWidth, skyHeight);
   c.globalAlpha = 1;
 
-  c.beginPath();
-  for (const [sx, sy, radius] of stars) {
-    c.moveTo(sx + radius, sy); c.arc(sx, sy, radius, 0, TAU);
-  }
-  c.fillStyle = "#fffada72"; c.fill();
-
+  const masks=sheets();
+  const texture="asset:perf/sun-"+(art%3)+".webp";
+  c.drawImage(texture,0,232,360,174,0,0,360,174);
   c.save();
-  c.beginPath(); c.rect(0, 0, skyWidth, horizon); c.clip();
-  circle(c, x, y, r, sky[10]);
-  for (const [cx, cy, width, height, kind] of clouds) {
-    c.fillStyle = kind > .55 ? "#ffdcac34" : "#b4697c31";
-    c.fillRect(cx + 4 * Math.sin(t * .17 + cy), cy, width, height);
-  }
+  c.beginPath();c.rect(0,0,skyWidth,horizon);c.clip();
+  circle(c,x,y,r,sky[10]);
+  c.save();c.translate(4*Math.sin(t*.17),0);c.fillStyle="#ffdcac34";c.fill(masks[0]);c.restore();
+  c.save();c.translate(4*Math.sin(t*.17+1),0);c.fillStyle="#b4697c31";c.fill(masks[1]);c.restore();
   c.restore();
 
   const bx = [248, 270, 262, 299, 214], by = [142, 128, 149, 123, 155];
@@ -113,20 +81,12 @@ export function paintSun(c: Draw, p: number, art: number, t: number) {
   }
   c.stroke();
 
-  c.fillStyle = sky[9] + "60"; c.fillRect(0, horizon, skyWidth, .8);
-  for (const [wx, depth, width, light, tall] of waves) {
-    c.globalAlpha = (.035 + light * .33) * (1 - depth);
-    c.fillStyle = light > .48 ? sky[11] : sky[9];
-    c.fillRect(wx + Math.sin(t * (.48 + depth) + wx) * 3, horizon + depth * 225, width * (depth * 2 + .3), .28 + tall * 1.18);
-  }
-  for (const [depth, offset, width, light, tall] of glints) {
-    c.globalAlpha = (.09 + light * .70) * (1 - depth);
-    c.fillStyle = sky[10];
-    c.fillRect(x + offset * (18 + 64 * depth) + 6 * Math.sin(offset * 21 + t * 1.1), horizon + depth * 178, width, .3 + tall * 1.15);
-  }
-  c.globalAlpha = 1;
+  c.fillStyle=sky[9]+"60";c.fillRect(0,horizon,skyWidth,.8);
+  // Three independently drifting water layers and a sun-aligned reflection.
+  for(let band=0;band<3;band++)c.drawImage(texture,0,band*76,384,76,-12+2.5*Math.sin(t*(.5+band*.23)+band),horizon+band*76,384,76);
+  c.drawImage(texture,384,0,192,180,x-96+4*Math.sin(t*1.1),horizon,192,180);
 
-  for (const shape of ridges) ridge(c, shape, sky[shape[5]]);
+  c.drawImage(texture,0,407,360,157,0,228,360,157);
   c.save();
   c.translate(204 + Math.sin(t * .2) * 2, 353 + Math.sin(t * 1.7) * .4);
   c.fillStyle = "#141c29";

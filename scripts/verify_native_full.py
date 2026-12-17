@@ -33,6 +33,13 @@ with zipfile.ZipFile(file) as zip:
     assert loads and all(x[-1]>=16384 and (x[2]-x[3])%16384==0 for x in loads),loads
     assert b"github.com/Eyevinn/mp4ff" in elf and b"rsc.io/qr" in elf
     assert b"nativeui/FullApp.tsx" in elf
+    atlas={a.name:a for a in (root/"resources/perf").glob("*.webp")}
+    if atlas:
+        assert len(atlas)==13, len(atlas)
+        assert {n for n in names if n.startswith("assets/perf/")} == {"assets/perf/"+a for a in atlas}
+        for name, local in atlas.items():
+            assert zip.read("assets/perf/"+name)==local.read_bytes(), name
+
 raw=file.read_bytes()
 assert b"APK Sig Block 42" in raw
 print(f"PASS {len(tracks)} byte-identical audio assets, native entry, QR/AAC tools, ARM64 16 KiB ELF, package/permissions and ZIP contents.")

@@ -3,8 +3,10 @@ import type { GestureResponderEvent, KeyEvent, Size, ViewStyle } from "nsgo";
 import { action, back, nav, next, previous, readPlayback, seek, toggle } from "interlude/full";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
-import { clamp, clipNeighbor } from "./scene";
-import { artTitle, paintTheme, themeMeta, themeSeek, themeTouch } from "./themes";
+import { clamp } from "./scene";
+import { paintArtwork } from "./artwork";
+import { waveform } from "./draw-fast";
+import { artTitle, themeMeta, themeSeek, themeTouch } from "./themes";
 
 const fill:ViewStyle={position:"absolute",left:0,right:0,bottom:0,top:0};
 const row:ViewStyle={flexDirection:"row",alignItems:"center",justifyContent:"space-between"};
@@ -37,8 +39,9 @@ export function NativePlayer(p:{theme:string;family:string}){
  const transportFold=signal(0);
  const tapSpark=signal(0);
  const elapsed=()=> preview()===null?v().position:(preview()??0)*v().duration;
- const fraction=()=>v().duration>0?clamp(elapsed()/v().duration):0;
+ const fraction=computed(()=>v().duration>0?clamp(elapsed()/v().duration):0);
  const playing=computed(()=>!!v().playing);
+ const art=computed(()=>v().track.art||0);
  const mechanical=()=>k()==="back"||k()==="catape";
  const waves=()=>k()==="back"||k()==="catape"||k()==="coast";
  let gesture: {id:number;track:string;mode:"seek"|"swipe"|"tap"|"slider"; x:number;y:number;at:number}|null=null;
@@ -48,7 +51,7 @@ export function NativePlayer(p:{theme:string;family:string}){
  effect(()=>{
   if(!playing()||reduceMotion()||lifecycle()!=="active")return;
   const start=performance.now()-untracked(phase)*1000;
-  const tick=setInterval(()=>phase.set((performance.now()-start)/1000),k()==="orbit"?110:77);
+  const tick=setInterval(()=>phase.set((performance.now()-start)/1000),33);
   return ()=>clearInterval(tick);
  });
  effect(()=>{
@@ -121,26 +124,8 @@ export function NativePlayer(p:{theme:string;family:string}){
  }
  return <View testID="native-player" style={{flex:1,backgroundColor:color().bg}} onLayout={({bounds})=>size.set(bounds.size)}>
   <Canvas testID={"art-"+k()} style={{...fill,pointerEvents:"none"}} draw={(c,b)=>{
-   c.save();c.scale(b.width/360,b.height/740);
-   paintTheme(c,k(),fraction(),v().track.art||0,phase()+tapSpark()*.6);
-   const adjust=reveal();
-   if(adjust.amount>0){
-    c.save();
-    if(k()==="sun")clipNeighbor(c,adjust.amount,adjust.dir);
-    else if(k()==="orbit"||k()==="moon"){
-     c.beginPath();c.arc(180,281,Math.max(1,adjust.amount*455),0,Math.PI*2);c.clip();
-    }else{
-     const w=adjust.amount*360;
-     c.beginPath();c.rect(adjust.dir>0?360-w:0,0,w,740);c.clip();
-    }
-    paintTheme(c,k(),0,((v().track.art||0)+adjust.dir+3)%3,0);
-    c.restore();
-   }
-   if(tapSpark()>0&&k()==="coast"){
-    c.beginPath();c.ellipse(180,378,170*(1-tapSpark())+4,15*(1-tapSpark())+2,0,0,Math.PI*2);
-    c.globalAlpha=tapSpark()*.8;c.lineWidth=2;c.strokeStyle="#ffe19f";c.stroke();c.globalAlpha=1;
-   }
-   c.restore();
+   const r=reveal();
+   paintArtwork(c,b,{theme:k(),p:fraction(),art:art(),phase:phase(),amount:r.amount,dir:r.dir,pulse:tapSpark()});
   }}/>
   <View testID="player-cover" style={{position:"absolute",left:0,right:0,top:0,height:"61%",cursor:"grab"}}
    onStartShouldSetResponder={()=>gesture===null&&slide===null} onResponderGrant={e=>down(e)}
@@ -174,8 +159,7 @@ export function NativePlayer(p:{theme:string;family:string}){
     <Canvas style={{...fill,pointerEvents:"none"}} draw={(c,b)=>{
      const x=b.width*fraction(),mid=b.height/2;
      if(waves()){
-      for(let i=0;i<62;i++){const o=i*b.width/62,h=3+9*Math.abs(Math.sin(.3+i*.21)*Math.sin(.7+i*1.6));c.globalAlpha=o<=x?1:.27;c.fillStyle=o<=x?color().accent:color().fg;c.fillRect(o,mid-h,2,h*2);}
-      c.globalAlpha=1;c.fillStyle=color().fg;c.fillRect(x-1,mid-13,2,26);
+      waveform(c,b.width,b.height,fraction(),color().fg,color().accent);
      }else{
       c.lineCap="round";c.lineWidth=2;c.globalAlpha=.35;c.strokeStyle=color().fg;c.beginPath();c.moveTo(0,mid);c.lineTo(b.width,mid);c.stroke();
       c.globalAlpha=1;c.strokeStyle=color().accent;c.beginPath();c.moveTo(0,mid);c.lineTo(x,mid);c.stroke();
