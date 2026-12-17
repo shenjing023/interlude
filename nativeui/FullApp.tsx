@@ -36,7 +36,7 @@ function Field(p:{id:string;placeholder:string;value:string;set:(v:string)=>void
  return <Input testID={p.id} value={p.value} placeholder={p.placeholder} accessibilityLabel={p.placeholder}
   onChange={({value})=>p.set(value)} onSubmit={({text})=>{p.set(text);p.send?.();}} maxLength={p.max||180} masked={p.secret}
   autoCorrect={false} autoCapitalize="none" autoFocus={p.id==="playlist-name"} returnKeyType="done"
-  style={{color:paper,backgroundColor:card,paddingHorizontal:12,minHeight:50,borderRadius:12,borderWidth:1,borderColor:edge,fontSize:15}}/>;
+  style={{color:paper,backgroundColor:card,paddingHorizontal:14,minHeight:50,borderRadius:14,borderWidth:1,borderColor:edge,fontSize:15}}/>;
 }
 
 function PlaylistForm(p:{accent:string}){
@@ -111,21 +111,23 @@ function Lyrics(p:{accent:string}){
  const parts=()=>v().lyrics||[];
  const active=computed(()=>Math.min(parts().length-1,Math.floor(v().position/Math.max(1,v().duration)*parts().length)));
  let pane:YNode|undefined;
- effect(()=>{const i=active();if(i>=0)pane?.scrollTo({y:Math.max(0,i*74-55),animated:true});});
- return <View style={{gap:12}}>
-  <Note text={v().track.title||"暂无曲目"}/>
+ effect(()=>{const i=active();if(i>=0)pane?.scrollTo({y:Math.max(0,i*68-90),animated:true});});
+ return <View style={{gap:14}}>
+  <View style={{...row,borderBottomWidth:1,borderBottomColor:edge,paddingBottom:10}}>
+   <Text style={{color:paper,fontSize:15,fontWeight:"600",numberOfLines:1}}>{v().track.title||"暂无曲目"}</Text>
+   {!!v().track.artist&&<Text style={{color:ash,fontSize:12,numberOfLines:1}}>{v().track.artist}</Text>}
+  </View>
   {!parts().length&&<View style={{gap:12}}><Note text="这首歌暂时没有歌词。"/><Btn label="回到播放器" run={()=>nav("player")}/></View>}
   {parts().length>0&&<Text style={{fontSize:12,color:ash}}>轻点任意一句，跳到对应位置</Text>}
-  {parts().length>0&&<Scroll ref={node=>{pane=node;}} style={{height:199}} contentStyle={{gap:8}}>{parts().map((line,i)=><View testID={"lyric-"+i} role="button" focusable={true} accessibilityLabel={line} onPress={()=>seek(i/parts().length)}
-   style={{backgroundColor:i===active()?card:dark,minHeight:66,padding:12,borderRadius:7,justifyContent:"center"}}>
-   <Text style={{color:i===active()?p.accent:ash,fontSize:i===active()?20:15}}>{line}</Text></View>)}</Scroll>}
+  {parts().length>0&&<Scroll ref={node=>{pane=node;}} style={{height:340}} contentStyle={{gap:4,paddingVertical:12}}>{parts().map((line,i)=><View testID={"lyric-"+i} role="button" focusable={true} accessibilityLabel={line} onPress={()=>seek(i/parts().length)}
+   style={{minHeight:60,paddingVertical:10,paddingLeft:i===active()?14:4,borderLeftWidth:i===active()?2:0,borderLeftColor:p.accent,justifyContent:"center"}} pressedStyle={{opacity:.72}}>
+   <Text style={{color:i===active()?paper:"#515860",fontSize:i===active()?21:15,fontWeight:i===active()?"600":"400",lineHeight:i===active()?30:23}}>{line}</Text></View>)}</Scroll>}
  </View>;
 }
 
 
 function Settings(p:{s:nativeScreen;accent:string}){
  const general=()=>p.s.rows?.filter(x=>x.action!=="theme")||[];
- const themes=()=>p.s.rows?.filter(x=>x.action==="theme")||[];
  return <View style={{gap:12}}>
   <Caption label="数据来源" end={p.s.demo?"不访问平台":p.s.configured?"已配置服务":"未连接"}/>
   <View style={{...row,gap:8,justifyContent:"flex-start"}}>
@@ -133,12 +135,8 @@ function Settings(p:{s:nativeScreen;accent:string}){
    <Btn id="mode-live" label="在线服务" shade={p.accent} on={!p.s.demo} run={()=>action("mode","live")}/>
   </View>
   <View>{general().map((d,i)=><Row data={d} index={i} accent={p.accent}/>)}</View>
-  <Caption label="播放主题" end={p.s.random?"每次启动随机":"点击即可固定"}/>
-  <View style={{...row,flexWrap:"wrap",gap:8,justifyContent:"flex-start"}}>
-    {themes().map(t=><Btn id={"row-"+t.id} label={t.label||""} on={!!t.on} shade={tint(t.id||"sun")} run={()=>action("theme",t.id||"")}/>)}
-  </View>
-  <Btn id="theme-random" label={p.s.random?"下次启动随机 · 换一款预览":"每次启动随机选择"} shade={p.accent} on={!!p.s.random} run={()=>action("random","")}/>
-  <Text style={{color:ash,fontSize:12,lineHeight:19}}>主题只改变画面与手势，不会打断正在播放的歌曲。</Text>
+  <Caption label="外观" end="固定单主题"/>
+  <Note text="当前界面已固定为「雾窗地平」沉浸单主题，色调会随曲目情绪细微呼吸变化。"/>
  </View>;
 }
 function ImportFiles(p:{s:nativeScreen;accent:string}){
@@ -215,9 +213,9 @@ function Body(p:{s:nativeScreen;accent:string}){
 function Feedback(p:{s:nativeScreen;player?:boolean}){
  const accent=()=>tint(p.s.theme||"sun");
  return <View testID="feedback" accessibilityLiveRegion="polite"
-   style={{...row,gap:8,borderRadius:14,paddingLeft:14,paddingRight:6,backgroundColor:"#2a3a3a",borderColor:"#4b605c",borderWidth:1,minHeight:51,
-    ...(p.player?{position:"absolute" as const,left:72,right:72,top:"3.5%" as const}:{marginHorizontal:13,marginBottom:6})}}>
-   <Text style={{color:paper,fontSize:14,flex:1,numberOfLines:2}}>{p.s.feedback}</Text>
+   style={{...row,gap:8,borderRadius:14,paddingLeft:16,paddingRight:8,backgroundColor:"#181E24",borderColor:"#2B343D",borderWidth:1,minHeight:50,
+    ...(p.player?{position:"absolute" as const,left:24,right:24,top:44}:{marginHorizontal:14,marginBottom:8})}}>
+   <Text style={{color:paper,fontSize:13.5,flex:1,numberOfLines:2}}>{p.s.feedback}</Text>
    {p.s.canUndo?<Btn id="undo" label="撤销" flat={true} shade={accent()} run={()=>action("undo","")}/>:
     <Btn id="dismiss-feedback" label="知道了" flat={true} shade={accent()} run={()=>action("dismiss","")}/>}
  </View>;
@@ -225,27 +223,27 @@ function Feedback(p:{s:nativeScreen;player?:boolean}){
 function Mini(p:{s:nativeScreen;accent:string}){
  const v=computed(()=>readPlayback());
  const fraction=computed(()=>v().duration>0?Math.min(1,Math.max(0,v().position/v().duration)):0);
- return <View style={{...row,marginHorizontal:13,paddingHorizontal:10,minHeight:62,backgroundColor:card,borderRadius:15,overflow:"hidden",gap:2}}>
+ return <View style={{...row,marginHorizontal:14,marginBottom:6,paddingLeft:12,paddingRight:6,minHeight:62,backgroundColor:"#15191F",borderWidth:1,borderColor:"#242A32",borderRadius:16,overflow:"hidden",gap:2}}>
    <View testID="mini-open" role="button" accessible={true} focusable={true} accessibilityLabel={"打开播放器："+v().track.title} onPress={()=>nav("player")}
-    style={{...row,justifyContent:"flex-start",flex:1,minHeight:54,gap:11}} pressedStyle={{opacity:.7}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}>
-    <View style={{backgroundColor:edge,width:38,height:38,borderRadius:11,justifyContent:"center",alignItems:"center"}}>
-     <Icon glyph={v().playing?"sound":"album"} tint={p.accent} size={23}/>
+    style={{...row,justifyContent:"flex-start",flex:1,minHeight:54,gap:12}} pressedStyle={{opacity:.72}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}>
+    <View style={{backgroundColor:"#1C232A",borderWidth:1,borderColor:"#28313A",width:40,height:40,borderRadius:11,justifyContent:"center",alignItems:"center"}}>
+     <Icon glyph={v().playing?"sound":"album"} tint={p.accent} size={20}/>
     </View>
-    <View style={{flex:1,gap:4}}>
-     <Text style={{color:paper,fontSize:15,fontWeight:"600",numberOfLines:1}}>{v().track.title||"暂无曲目"}</Text>
-     <Text style={{color:ash,fontSize:11,numberOfLines:1}}>{v().problem?"播放失败 · 点开重试":[v().playing?"播放中":"已暂停",v().track.artist].filter(Boolean).join(" · ")}</Text>
+    <View style={{flex:1,gap:3}}>
+     <Text style={{color:paper,fontSize:14.5,fontWeight:"600",numberOfLines:1}}>{v().track.title||"暂无曲目"}</Text>
+     <Text style={{color:ash,fontSize:11.5,numberOfLines:1}}>{v().problem?"播放失败 · 点开重试":[v().playing?"播放中":"已暂停",v().track.artist].filter(Boolean).join(" · ")}</Text>
     </View>
    </View>
    <View testID="mini-toggle" role="button" accessible={true} focusable={true} accessibilityLabel={v().playing?"暂停":"播放"} onPress={toggle}
-     style={{width:46,height:48,alignItems:"center",justifyContent:"center"}} pressedStyle={{opacity:.7}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}>
-    <Icon glyph="power" tint={p.accent} size={22} fold={v().playing?1:0}/>
+     style={{width:44,height:46,borderRadius:12,alignItems:"center",justifyContent:"center"}} pressedStyle={{opacity:.7}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}>
+    <Icon glyph="power" tint={p.accent} size={20} fold={v().playing?1:0}/>
    </View>
    <View testID="mini-queue" role="button" accessible={true} focusable={true} accessibilityLabel={"播放队列，"+p.s.queueSize+" 首"} onPress={()=>nav("queue")}
-     style={{width:44,height:48,alignItems:"center",justifyContent:"center"}} pressedStyle={{opacity:.7}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}>
-    <Icon glyph="queue" tint={paper} size={22}/>
+     style={{width:42,height:46,borderRadius:12,alignItems:"center",justifyContent:"center"}} pressedStyle={{opacity:.7}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}>
+    <Icon glyph="queue" tint={"#B5B9C0"} size={20}/>
    </View>
-   <Canvas testID="mini-progress" style={{position:"absolute",left:13,right:13,bottom:0,height:2,pointerEvents:"none"}} draw={(c,b)=>{
-      c.fillStyle=edge;c.fillRect(0,0,b.width,b.height);c.fillStyle=p.accent;c.fillRect(0,0,b.width*fraction(),b.height);
+   <Canvas testID="mini-progress" style={{position:"absolute",left:14,right:14,bottom:0,height:2,pointerEvents:"none"}} draw={(c,b)=>{
+      c.fillStyle="#222830";c.fillRect(0,0,b.width,b.height);c.fillStyle=p.accent;c.fillRect(0,0,b.width*fraction(),b.height);
    }}/>
  </View>;
 }
@@ -268,34 +266,31 @@ function Shell(p:{s:nativeScreen;offsets:Map<string,number>}){
     return ()=>clearTimeout(timer);
  });
  return <View testID={"page-"+r()} style={{flex:1,backgroundColor:dark}}>
-  <View style={{...row,minHeight:53,marginHorizontal:19,gap:8}}>
+  <View style={{...row,minHeight:54,paddingTop:6,marginHorizontal:20,gap:8}}>
    {!!p.s.canBack?<View testID="back" role="button" accessible={true} focusable={true} accessibilityLabel="返回上一页" onPress={back}
-    style={{...row,minHeight:46,gap:2,paddingRight:12}} pressedStyle={{opacity:.7}} focusVisibleStyle={{borderWidth:1,borderColor:col()}}>
-    <Icon glyph="left" size={20} tint={col()}/><Text style={{color:col(),fontSize:14}}>返回</Text>
-   </View>:<Text style={{color:col(),fontFamily:"monospace",fontSize:12,letterSpacing:2.7}}>INTERLUDE</Text>}
-   {r()==="home"?<View testID="home-commands" role="button" accessible={true} focusable={true} accessibilityLabel="打开指令面板"
-      onPress={()=>action("commands","")} style={{...row,minHeight:46,gap:8}} pressedStyle={{opacity:.7}} focusVisibleStyle={{borderWidth:1,borderColor:col()}}>
-       <Text style={{color:ash,fontSize:13}}>/ 指令</Text>
-    </View>:<Text style={{color:ash,fontSize:11,letterSpacing:1.4,fontFamily:"monospace"}}>{meta()[1]}</Text>}
+    style={{...row,minHeight:42,gap:3,paddingRight:12}} pressedStyle={{opacity:.7}} focusVisibleStyle={{borderWidth:1,borderColor:col()}}>
+    <Icon glyph="left" size={18} tint={col()}/><Text style={{color:col(),fontSize:14,fontWeight:"500"}}>返回</Text>
+   </View>:<Text style={{color:col(),fontFamily:"monospace",fontSize:11.5,letterSpacing:2.8}}>INTERLUDE</Text>}
+   <Text style={{color:"#686E78",fontSize:10.5,letterSpacing:1.6,fontFamily:"monospace"}}>{r()==="home"?"HORIZON MIST":meta()[1]}</Text>
   </View>
   <Scroll ref={node=>{scroller=node;}} testID="page-scroll" style={{flex:1}} scrollEventThrottle={32}
    onScroll={e=>{if(!e.stale&&visible&&visible===key()){
       if(p.offsets.size>=48&&!p.offsets.has(visible))p.offsets.delete(p.offsets.keys().next().value||"");
       p.offsets.set(visible,Math.max(0,e.offset.y));
    }}} onScrollEnd={e=>{if(visible&&visible===key())p.offsets.set(visible,Math.max(0,e.offset.y));}}>
-   <View style={{paddingHorizontal:20,paddingTop:2,paddingBottom:16,gap:5}}>
-    <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:paper,fontSize:r()==="home"?36:30,numberOfLines:2}}>{p.s.playlist||meta()[0]}</Text>
+   <View style={{paddingHorizontal:20,paddingTop:4,paddingBottom:16,gap:4}}>
+    <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:paper,fontSize:r()==="home"?34:28,letterSpacing:.4,numberOfLines:2}}>{p.s.playlist||meta()[0]}</Text>
    </View>
    <Body s={p.s} accent={col()}/>
   </Scroll>
   {!!p.s.feedback&&<Feedback s={p.s}/>}
   <Mini s={p.s} accent={col()}/>
-  <View style={{...row,minHeight:61,paddingHorizontal:12,paddingTop:4,paddingBottom:4}}>
+  <View style={{...row,minHeight:62,paddingHorizontal:12,paddingTop:6,paddingBottom:6,borderTopWidth:1,borderTopColor:"#171B20",backgroundColor:dark}}>
    {tabs.map(([id,label])=><View testID={"tab-"+id} role="tab" accessible={true} focusable={true}
     accessibilityLabel={label} accessibilityState={{selected:p.s.activeTab===id}} onPress={()=>tab(id)}
-    style={{flex:1,alignItems:"center",justifyContent:"center",minHeight:51,gap:4}} pressedStyle={{opacity:.72}} focusVisibleStyle={{borderWidth:1,borderColor:col()}}>
-    <Icon glyph={id} tint={p.s.activeTab===id?col():ash} size={21}/>
-    <Text style={{color:p.s.activeTab===id?col():ash,fontSize:11,fontWeight:p.s.activeTab===id?"600":"400"}}>{label}</Text>
+    style={{flex:1,alignItems:"center",justifyContent:"center",minHeight:50,gap:4}} pressedStyle={{opacity:.72}} focusVisibleStyle={{borderWidth:1,borderColor:col()}}>
+    <Icon glyph={id} tint={p.s.activeTab===id?col():"#6E747C"} size={20}/>
+    <Text style={{color:p.s.activeTab===id?col():"#6E747C",fontSize:11,fontWeight:p.s.activeTab===id?"600":"400"}}>{label}</Text>
    </View>)}
   </View>
  </View>;

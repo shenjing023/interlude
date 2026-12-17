@@ -106,17 +106,17 @@ func TestAllNativeRoutesAndThemes(t *testing.T) {
 		}
 		nativeView(t, app, id)
 	}
-	for _, theme := range catalog.All() {
-		key := string(theme.Key)
-		runState(app, m, func() { m.action("theme", key); m.tab("home"); m.navTo("player") })
-		v := app.Find("id:art-" + key)
-		if v.Kind != nsgotest.KindCanvas || v.Frame.Size.Width < 385 {
-			t.Fatalf("%s not a native artwork: %+v", key, v)
-		}
+	runState(app, m, func() { m.tab("settings") })
+	if len(app.Query("id:theme-random")) != 0 {
+		t.Fatal("removed random theme toggle should not appear in settings")
 	}
-	runState(app, m, func() { m.action("random", "") })
-	if m.prefs.Fixed != "" {
-		t.Fatal("random not restored")
+	runState(app, m, func() { m.tab("home"); m.navTo("player") })
+	v := app.Find("id:art-horizon")
+	if v.Kind != nsgotest.KindCanvas || v.Frame.Size.Width < 385 {
+		t.Fatalf("horizon mist not a native artwork: %+v", v)
+	}
+	if m.theme != string(catalog.Sun) || m.prefs.Fixed != catalog.Sun {
+		t.Fatalf("fixed single theme not locked: theme=%q fixed=%q", m.theme, m.prefs.Fixed)
 	}
 	saved, err := state.Read(m.path)
 	if err != nil || saved.LastTheme != catalog.Style(m.theme) {

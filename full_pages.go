@@ -95,22 +95,8 @@ func (a *nativeApp) collection(id string) (nativeCollection, bool) {
 	}
 	return nativeCollection{}, false
 }
-func sampleName(theme string) string {
-	switch catalog.Style(theme) {
-	case catalog.Rewind:
-		return "磁带 A 面"
-	case catalog.Orbit:
-		return "余辉环线"
-	case catalog.Radio:
-		return "夜间频段"
-	case catalog.Coast:
-		return "海边耳机"
-	case catalog.Moon:
-		return "月亮慢慢走"
-	case catalog.Tape:
-		return "橘色录音带"
-	}
-	return "海岸来信"
+func sampleName(_ string) string {
+	return "雾窗地平"
 }
 func (a *nativeApp) list(id string) {
 	m, ok := a.collection(id)
@@ -329,11 +315,7 @@ func (a *nativeApp) refresh() {
 		if !s.Demo || s.Configured {
 			s.Rows = append(s.Rows, rowFor("connection", "连接间奏服务", "用于在线搜索与网易云授权", "nav"))
 		}
-		for _, t := range catalog.All() {
-			r := rowFor(string(t.Key), t.Name, "", "theme")
-			r.On = string(t.Key) == a.theme
-			s.Rows = append(s.Rows, r)
-		}
+		// Single fixed theme (雾窗地平): theme picker rows removed.
 	case "plugins":
 		for _, x := range sources.Providers() {
 			note := x.SearchHelp

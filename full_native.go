@@ -141,13 +141,8 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	} else {
 		a.local, _ = localmedia.Open("")
 	}
-	theme, ok := catalog.ThemeFor(a.prefs.Fixed)
-	if !ok {
-		theme, _ = catalog.Pick(saved.LastTheme)
-		if len(theme.Order) == 0 {
-			theme, _ = catalog.ThemeFor(catalog.Sun)
-		}
-	}
+	theme, _ := catalog.ThemeFor(catalog.Sun)
+	a.prefs.Fixed = catalog.Sun
 	a.theme = string(theme.Key)
 	a.save()
 	a.p = &controller{cx: cx, theme: theme, index: theme.Order[0], order: slices.Clone(theme.Order), onState: a.updatePlayer, nativeAdvance: a.advance}

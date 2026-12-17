@@ -14,12 +14,19 @@ import (
 
 func TestNativeCommandKeyboardAndReturnPath(t *testing.T) {
 	app, m := nativeTestApp(t, 390, 844)
-	app.Key("ctrl+k")
+	if len(app.Query("id:home-commands")) != 0 {
+		t.Fatal("removed slash command entry should not appear on home")
+	}
+	app.Press("id:tab-search")
 	app.Find("id:page-search")
-	app.Find("id:cmd-队列")
+	if len(app.Query("id:commands")) != 0 || len(app.Query("id:cmd-队列")) != 0 {
+		t.Fatal("removed slash command UI should not appear in search")
+	}
 	app.Clear("id:search-input")
-	app.Commit("id:search-input", "／播放 晚潮来信")
-	app.Submit("id:search-input")
+	app.Commit("id:search-input", "晚潮来信")
+	app.Press("id:submit-search")
+	app.Find("id:page-result")
+	app.Press("id:track-d:letter")
 	app.Find("id:page-source")
 	app.Press("id:row-bilibili")
 	app.Press("id:row-player")
@@ -32,19 +39,11 @@ func TestNativeCommandKeyboardAndReturnPath(t *testing.T) {
 	}
 	app.Key("escape")
 	app.Find("id:page-search")
-	app.Clear("id:search-input")
-	app.Commit("id:search-input", "/不存在")
-	epoch := m.searchEpoch
-	app.Submit("id:search-input")
-	if m.searchEpoch != epoch || !strings.Contains(m.problem, "指令") {
-		t.Fatalf("unknown command entered search %d %s", m.searchEpoch, m.problem)
-	}
-	app.Clear("id:search-input")
-	app.Commit("id:search-input", "/暂停")
-	app.Submit("id:search-input")
+	app.Press("id:mini-open")
 	app.Find("id:native-player")
+	app.Press("id:player-play")
 	if m.p.playing {
-		t.Fatal("pause command failed")
+		t.Fatal("pause toggle failed")
 	}
 	id := m.current
 	app.Key("ctrl+right")

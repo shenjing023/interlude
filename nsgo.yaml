@@ -5,7 +5,7 @@ build_number: 9
 icon:
   png: assets/Icon.png
 launch_screen:
-  background: "#142132"
+  background: "#0B0D0F"
 android:
   media_playback: true
 mobile:
