@@ -7,11 +7,19 @@ import { Btn, Caption, Note, Track, dark, row, paper, ash } from "./LibraryUI";
 import { Icon } from "./icons";
 import inkFamily from "../resources/fonts/sun-ink.woff";
 
+const sourceTabs = [
+ { key: "all", label: "全部" },
+ { key: "netease", label: "网易云" },
+ { key: "bilibili", label: "B站" },
+ { key: "youtube", label: "YouTube" },
+] as const;
+
 export function SearchBox(p:{screen:nativeScreen;accent:string}){
  const screen=()=>p.screen;
  const text=signal(screen().query||"");
  const same=()=>text().trim()===screen().query;
  const entries=()=>screen().tracks||[];
+ const activeFilter=()=>screen().filter||"all";
  let input:YNode|undefined;
  const committed=computed(()=>screen().query||"");
  let previous=committed();
@@ -24,7 +32,17 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
  function go(){
    const value=text().trim();
    input?.blur();
-   submit("search",value,"netease");
+   submit("search",value,activeFilter());
+ }
+ function pickFilter(key:string){
+   if(key===activeFilter())return;
+   const value=text().trim();
+   if(value){
+     input?.blur();
+     submit("search",value,key);
+     return;
+   }
+   action("search-filter",key);
  }
  const clear=()=>{text.set("");input?.focus();};
  return <View style={{flex:1}}>
@@ -40,36 +58,48 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
     <Caption label="快速前往"/>
     <View style={{...row,gap:8,justifyContent:"flex-start",flexWrap:"wrap"}}>
      <Btn label="我喜欢的音乐" run={()=>nav("likes")}/>
-     <Btn label="最近播放" run={()=>nav("recent")}/>
     </View>
    </View>}
 
    {same()&&screen().route!=="search"&&<View style={{gap:10}}>
      {!!screen().problem&&<Note text={screen().problem} kind="error"/>}
      {!!screen().notice&&<Note text={screen().notice}/>}
-     {screen().busy&&<Note text="正在查找歌曲…" />}
+     {screen().busy&&<Note text={entries().length?"正在加载其余音源…":"正在查找音频…"} />}
      {!!screen().problem&&!screen().busy&&<View style={{...row,justifyContent:"flex-start",flexWrap:"wrap",gap:8}}>
-       {screen().auth!=="connected"&&<Btn id="connect-search" label="登录网易云" run={()=>nav("login")}/>}
+       {activeFilter()==="netease"&&screen().auth!=="connected"&&<Btn id="connect-search" label="登录网易云" run={()=>nav("login")}/>}
        <Btn id="retry-search" label="重新搜索" run={()=>action("retry-search","")}/>
      </View>}
      {!entries().length&&!screen().problem&&!screen().busy&&!screen().notice&&<View style={{gap:12,paddingVertical:16}}>
        <Text style={{fontSize:19,color:paper,fontWeight:"600",numberOfLines:2}}>{"没找到「"+screen().query+"」"}</Text>
-       <Text style={{color:ash,fontSize:13.5,lineHeight:21}}>可以试试歌手名，或少输入几个字。</Text>
+       <Text style={{color:ash,fontSize:13.5,lineHeight:21}}>可以切换来源，或试试歌手名、少输入几个字。</Text>
        <View style={{...row,justifyContent:"flex-start",gap:8,flexWrap:"wrap",paddingTop:4}}>
         <Btn id="edit-search" label="修改关键词" run={()=>input?.focus()}/>
        </View>
      </View>}
-     {!!entries().length&&<Caption label="歌曲" end={entries().length+" 首"}/>}
+     {!!entries().length&&<Caption label="音频" end={entries().length+" 首"}/>}
      <View>{entries().map((t,i)=><Track data={t} index={i} current={t.id===screen().current} accent={p.accent}/>)}</View>
    </View>}
   </Scroll>
 
-  {/* Bottom-anchored one-handed search dock */}
+  {/* Bottom-anchored one-handed search dock with thumb-reachable source pills */}
   <View style={{paddingHorizontal:16,paddingTop:8,paddingBottom:8,gap:8,backgroundColor:dark,borderTopWidth:1,borderTopColor:"rgba(255,255,255,0.06)"}}>
+   <View style={{...row,justifyContent:"flex-start",gap:6}}>
+    {sourceTabs.map((tab)=>{
+      const on=activeFilter()===tab.key;
+      return <View testID={"filter-"+tab.key} role="button" accessible={true} focusable={true}
+        accessibilityLabel={"搜索来源："+tab.label} accessibilityState={{selected:on}}
+        onPress={()=>pickFilter(tab.key)} pressedStyle={{opacity:.72}} focusVisibleStyle={{borderColor:p.accent,borderWidth:1}}
+        style={{paddingHorizontal:12,height:32,borderRadius:16,alignItems:"center",justifyContent:"center",
+          backgroundColor:on?"rgba(123,181,183,0.18)":"rgba(255,255,255,0.04)",
+          borderWidth:1,borderColor:on?p.accent:"rgba(255,255,255,0.08)"}}>
+        <Text style={{fontSize:12.5,fontWeight:on?"700":"500",color:on?p.accent:ash}}>{tab.label}</Text>
+      </View>;
+    })}
+   </View>
    <View style={{...row,flexDirection:screen().leftHand?"row-reverse":"row",gap:8}}>
     <View style={{...row,flex:1,paddingLeft:14,backgroundColor:"#161B21",minHeight:48,borderWidth:1,borderColor:"rgba(255,255,255,0.12)",borderRadius:18}}>
      <Icon glyph="search" size={18} tint={ash}/>
-     <Input testID="search-input" ref={node=>{input=node;}} value={text()} placeholder="搜索歌曲、歌手或专辑" accessibilityLabel="输入歌曲、歌手或专辑"
+     <Input testID="search-input" ref={node=>{input=node;}} value={text()} placeholder="搜索网易云、B站或 YouTube 音频" accessibilityLabel="输入歌曲、歌手或关键词"
        onChange={({value})=>text.set(value)} onSubmit={({text:value})=>{text.set(value);go();}} maxLength={100} autoFocus={screen().route==="search"}
        autoCorrect={false} autoCapitalize="none" submitBehavior="blurAndSubmit" returnKeyType="search"
        style={{color:paper,backgroundColor:"#161B21",paddingHorizontal:10,flex:1,minHeight:44,borderRadius:12,fontSize:15}}/>

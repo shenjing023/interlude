@@ -1,24 +1,22 @@
 import { Animated, Canvas, Scroll, Text, View, cleanup, computed, effect, mount, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
-import { Input } from "nsgo/base";
 import type { YNode } from "nsgo";
-import { action, keyboardHeight, nav, readPlayback, readScreen, submit, tab, toggle } from "interlude/full";
+import { action, keyboardHeight, nav, readPlayback, readScreen, tab, toggle } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
 import inkFamily from "../resources/fonts/sun-ink.woff";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
 import { NativePlayer } from "./NativePlayer";
-import { Btn, Caption, Home, Note, Row, Track, tint, dark, paper, card, ash, row, edge } from "./LibraryUI";
+import { Btn, Caption, Home, Note, PlaylistGrid, Row, Track, tint, dark, paper, ash, row, edge } from "./LibraryUI";
 import { SearchBox } from "./SearchBox";
 
 const sections:Record<string,[string,string]> = {
  home:["间奏","INTERLUDE"], list:["歌单详情","PLAYLIST"], likes:["我喜欢的音乐","FAVORITES"],
- recent:["最近播放","HISTORY"], search:["搜索","SEARCH"], result:["搜索","SEARCH"], empty:["搜索","SEARCH"],
+ search:["搜索","SEARCH"], result:["搜索","SEARCH"], empty:["搜索","SEARCH"],
  settings:["设置","SETTINGS"], cloud:["我的网易云歌单","CLOUD LIBRARY"], recommend:["推荐歌单","RECOMMENDED"], daily:["每日推荐","DAILY PICKS"],
 };
 const emptyCopy:Record<string,[string,string]>={
- "likes":["还没有喜欢的歌","在播放器里点亮爱心，歌曲就会留在这里。"],
- "recent":["还没有播放记录","听过的歌会按播放时间排列。"],
- "list":["歌单里还没有歌","找到喜欢的歌后，点更多操作，添加到歌单。"],
+ "likes":["还没有喜欢的歌","在播放器里点亮爱心，歌曲就会留在这里并自动加入播放队列。"],
+ "list":["歌单里还没有歌","这张歌单目前没有可显示的曲目。"],
  "cloud":["账号下还没有歌单","可以先听听推荐歌单。"],
  "recommend":["暂时没有推荐歌单","试试搜索歌名或歌手。"],
  "daily":["今天还没有推荐","试试搜索歌名或歌手。"],
@@ -35,13 +33,6 @@ const sheetChrome = {
  paddingTop:10,
  gap:8,
 };
-
-function Field(p:{id:string;placeholder:string;value:string;set:(v:string)=>void;send?:()=>void;secret?:boolean;max?:number}){
- return <Input testID={p.id} value={p.value} placeholder={p.placeholder} accessibilityLabel={p.placeholder}
-  onChange={({value})=>p.set(value)} onSubmit={({text})=>{p.set(text);p.send?.();}} maxLength={p.max||180} masked={p.secret}
-  autoCorrect={false} autoCapitalize="none" autoFocus={p.id==="playlist-name"} returnKeyType="done"
-  style={{color:paper,backgroundColor:card,paddingHorizontal:14,minHeight:50,borderRadius:14,borderWidth:1,borderColor:edge,fontSize:15}}/>;
-}
 
 function QRBlock(p:{value:string}){
  return <View style={{width:176,height:176,backgroundColor:paper,borderRadius:8,alignSelf:"center",overflow:"hidden"}}>
@@ -65,45 +56,49 @@ function SheetHandle(){
 function Settings(p:{s:nativeScreen;accent:string;onClearCache:()=>void}){
  const general=()=>p.s.rows?.filter(x=>x.action!=="theme")||[];
  return <View style={{gap:12}}>
-  <Caption label="单手操作" end={p.s.leftHand?"左手镜像":"默认右手"}/>
+  <Caption label="单手操作"/>
   <View style={{...row,gap:8,justifyContent:"flex-start"}}>
    <Btn id="hand-right" label="右手操作" shade={p.accent} on={!p.s.leftHand} run={()=>action("hand","right")}/>
    <Btn id="hand-left" label="左手镜像" shade={p.accent} on={!!p.s.leftHand} run={()=>action("hand","left")}/>
   </View>
   <View>{general().map((d,i)=><Row data={d} index={i} accent={p.accent} onPress={d.id==="cache"?()=>{if((p.s.cacheCount||0)>0)p.onClearCache();else action("clear-cache","");}:undefined}/>)}</View>
+  {!!p.s.appVersion&&<View testID="settings-version" style={{...row,paddingTop:14,paddingHorizontal:2}}>
+   <Text style={{color:"#666D77",fontSize:12.5}}>版本</Text>
+   <Text style={{color:ash,fontSize:12.5,fontFamily:"monospace"}}>{p.s.appVersion}</Text>
+  </View>}
  </View>;
 }
 
-function Body(p:{s:nativeScreen;accent:string;onClearCache:()=>void;onClearRecent:()=>void}){
+function Body(p:{s:nativeScreen;accent:string;onClearCache:()=>void}){
  const s=()=>p.s;
  const route=computed(()=>s().route||"home");
  const searchPage=computed(()=>["search","result","empty"].includes(route()));
+ const gridPage=computed(()=>route()==="recommend"||route()==="cloud");
  const records=()=>s().tracks||[];
  const entries=()=>s().rows||[];
+ const listEntries=()=>gridPage()?entries().filter(d=>d.action==="list"):[];
+ const otherEntries=()=>gridPage()?entries().filter(d=>d.action!=="list"):entries();
  const empty=()=>emptyCopy[route()];
- const vacant=()=>!!empty()&&!records().length&&!s().busy&&!s().problem&&entries().every(d=>d.action==="account-reload");
+ const vacant=()=>!!empty()&&!records().length&&!s().busy&&!s().problem&&entries().length===0;
  return <View style={{paddingHorizontal:20,paddingBottom:24,gap:12}}>
   {!!s().problem&&!s().sheet&&<Note text={s().problem} kind="error"/>}
   {!!s().notice&&!s().sheet&&<Note text={s().notice}/>}
   {route()==="home"&&<Home s={s()} accent={p.accent}/>}
   {route()==="settings"&&<Settings s={s()} accent={p.accent} onClearCache={p.onClearCache}/>}
-  {route()==="recent"&&records().length>0&&<View style={row}>
-    <Text style={{color:ash,fontSize:13}}>{records().length+" 首"}</Text>
-    <Btn id="clear-history" label="清空播放记录" flat={true} shade={p.accent} run={p.onClearRecent}/>
-  </View>}
   {vacant()&&<View testID="empty-state" style={{gap:9,paddingVertical:13}}>
    <Text style={{fontSize:19,color:paper,fontWeight:"600"}}>{empty()[0]}</Text>
    <Text style={{fontSize:14,color:ash,lineHeight:22}}>{empty()[1]}</Text>
    <Btn id="find-music" label={route()==="cloud"?"浏览推荐歌单":"去找歌"} shade={p.accent} strong={true}
       run={()=>route()==="cloud"?action("nav-account","recommend"):nav("search")}/>
   </View>}
-  {entries().length>0&&!["settings","home"].includes(route())&&<View>
-   {entries().map((d,i)=><Row data={d} index={i} accent={p.accent}/>)}
+  {otherEntries().length>0&&!["settings","home"].includes(route())&&<View>
+   {otherEntries().map((d,i)=><Row data={d} index={i} accent={p.accent}/>)}
   </View>}
+  {listEntries().length>0&&<PlaylistGrid items={listEntries()} accent={p.accent}/>}
   {records().length>0&&!searchPage()&&<View>
    {records().map((t,i)=><Track data={t} index={i} current={t.id===s().current} accent={p.accent}/>)}
   </View>}
-  {s().busy&&!searchPage()&&s().sheet!=="login"&&<Note text="正在读取歌单…"/>}
+  {s().busy&&!searchPage()&&s().sheet!=="login"&&!records().length&&!listEntries().length&&<Note text="正在读取歌单…"/>}
  </View>;
 }
 
@@ -137,19 +132,19 @@ function QueueSheetContent(p:{s:nativeScreen;accent:string;open:boolean;progress
    <SheetHandle/>
    <View style={{paddingHorizontal:20,paddingBottom:10,borderBottomWidth:1,borderBottomColor:edge,gap:3}}>
     <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
-     <Text style={{color:"#F2F0E8",fontSize:17,fontWeight:"700"}}>播放队列</Text>
+     <Text testID="queue-title" style={{color:"#F2F0E8",fontSize:17,fontWeight:"700",numberOfLines:1,flexShrink:1}}>{p.s.queueTitle||"我喜欢的音乐"}</Text>
      <Text style={{color:ash,fontSize:12,fontFamily:"monospace"}}>{p.s.queueSize+" 首"}</Text>
     </View>
     {!!p.s.nextTitle&&<Text style={{color:p.accent,fontSize:12,numberOfLines:1}}>{"下一首 · "+p.s.nextTitle}</Text>}
    </View>
    {tracks().length>0?(
     <Scroll style={{flex:1}} contentStyle={{paddingHorizontal:18,paddingBottom:12}}>
-     {tracks().map((t,i)=><Track data={t} index={i} current={t.id===p.s.current} queue={true} accent={p.accent}/>)}
+     {tracks().map((t,i)=><Track data={t} index={i} current={t.id===p.s.current} queue={true} queueEditable={!!p.s.queueEditable} accent={p.accent}/>)}
     </Scroll>
    ):(
     <View testID="queue-empty" style={{flex:1,justifyContent:"center",alignItems:"center",paddingHorizontal:28,gap:8}}>
-     <Text style={{color:paper,fontSize:16,fontWeight:"600"}}>队列是空的</Text>
-     <Text style={{color:ash,fontSize:13,textAlign:"center",lineHeight:20}}>在歌曲的更多操作里，选择下一首播放或加入队尾。</Text>
+     <Text style={{color:paper,fontSize:16,fontWeight:"600"}}>还没有喜欢的歌</Text>
+     <Text style={{color:ash,fontSize:13,textAlign:"center",lineHeight:20}}>点亮红心后，喜欢的歌曲会自动出现在播放队列里。</Text>
     </View>
    )}
  </View>;
@@ -184,42 +179,6 @@ function SongSheetContent(p:{s:nativeScreen;accent:string;open:boolean;progress:
  </View>;
 }
 
-function AddSheetContent(p:{s:nativeScreen;accent:string;open:boolean;progress:number}){
- const insets=safeAreaInsets();
- const rows=()=>p.s.sheetRows||[];
- const lift=()=>Math.round((1-p.progress)*24);
- return <View
-   testID={p.open?"add-sheet":undefined}
-   style={{
-    ...sheetChrome,
-    maxHeight:"74%",
-    marginBottom:-lift(),
-    opacity:Math.min(1,p.progress*1.35),
-    paddingBottom:Math.max(18,insets().bottom+10),
-   }}
-  >
-   <SheetHandle/>
-   <View style={{paddingHorizontal:20,paddingBottom:10,borderBottomWidth:1,borderBottomColor:edge,gap:3}}>
-    <Text style={{color:"#F2F0E8",fontSize:17,fontWeight:"700"}}>添加到歌单</Text>
-    {!!p.s.sheetTrack?.title&&<Text style={{color:ash,fontSize:12.5,numberOfLines:1}}>{p.s.sheetTrack.title}</Text>}
-   </View>
-   {!!p.s.problem&&<View style={{paddingHorizontal:18}}><Note text={p.s.problem} kind="error"/></View>}
-   {!!p.s.notice&&<View style={{paddingHorizontal:18}}><Note text={p.s.notice}/></View>}
-   {rows().length>0?(
-    <Scroll style={{maxHeight:320}} contentStyle={{paddingHorizontal:18}}>
-     {rows().map((d,i)=><Row data={d} index={i} accent={p.accent}/>)}
-    </Scroll>
-   ):(
-    <View style={{paddingHorizontal:22,paddingVertical:18,gap:5}}>
-     <Text style={{color:paper,fontSize:15,fontWeight:"600"}}>还没有自建歌单</Text>
-     <Text style={{color:ash,fontSize:13,lineHeight:20}}>新建歌单后，会自动把这首歌加进去。</Text>
-    </View>
-   )}
-   <View style={{paddingHorizontal:18,paddingTop:4}}>
-    <Btn id="add-create" label="新建自建歌单" strong={true} shade={p.accent} run={()=>nav("create")}/>
-   </View>
- </View>;
-}
 
 function LoginSheetContent(p:{s:nativeScreen;accent:string;open:boolean;progress:number}){
  const insets=safeAreaInsets();
@@ -266,42 +225,10 @@ function LoginSheetContent(p:{s:nativeScreen;accent:string;open:boolean;progress
  </View>;
 }
 
-function CreateDialogContent(p:{s:nativeScreen;accent:string;open:boolean;progress:number}){
- const v=signal("");
- const kb=computed(()=>Math.max(0,keyboardHeight()));
- const create=()=>submit("create",v(),"");
- return <View style={{flex:1,justifyContent:"center",alignItems:"center",paddingHorizontal:26,paddingBottom:kb()}}>
-  <View
-   testID={p.open?"create-dialog":undefined}
-   style={{
-    width:"100%",
-    maxWidth:348,
-    marginTop:Math.round((1-p.progress)*20),
-    opacity:Math.min(1,p.progress*1.35),
-    backgroundColor:"#161B22",
-    borderRadius:22,
-    borderWidth:1,
-    borderColor:"rgba(255,255,255,0.12)",
-    padding:22,
-    gap:14,
-   }}
-  >
-   <Text style={{color:"#F2F0E8",fontSize:17.5,fontWeight:"700"}}>新建歌单</Text>
-   {!!p.s.problem&&<Note text={p.s.problem} kind="error"/>}
-   <Field id="playlist-name" placeholder="歌单名称" value={v()} set={v.set} send={create} max={30}/>
-   <View style={{flexDirection:"row",justifyContent:"flex-end",gap:10,paddingTop:2}}>
-    <Btn id="create-cancel" label="取消" run={()=>action("close-sheet","")}/>
-    <Btn id="create-playlist" label="创建" shade={p.accent} strong={true} run={create}/>
-   </View>
-  </View>
- </View>;
-}
-
 function SheetOverlay(p:{s:nativeScreen;kind:string;accent:string;progress:number;open:boolean}){
  const backdropID=()=>p.open?(p.kind+"-backdrop"):undefined;
  const dismiss=()=>action(p.kind==="queue"?"close-queue":"close-sheet","");
- const isDialog=()=>p.kind==="create";
- return <View style={{position:"absolute",top:0,left:0,right:0,bottom:0,justifyContent:isDialog()?"center":"flex-end",pointerEvents:p.open?"auto":"none"}}>
+ return <View style={{position:"absolute",top:0,left:0,right:0,bottom:0,justifyContent:"flex-end",pointerEvents:p.open?"auto":"none"}}>
   <View
    testID={backdropID()}
    role="button"
@@ -312,9 +239,7 @@ function SheetOverlay(p:{s:nativeScreen;kind:string;accent:string;progress:numbe
   />
   {p.kind==="queue"&&<QueueSheetContent s={p.s} accent={p.accent} open={p.open} progress={p.progress}/>}
   {p.kind==="song"&&<SongSheetContent s={p.s} accent={p.accent} open={p.open} progress={p.progress}/>}
-  {p.kind==="add"&&<AddSheetContent s={p.s} accent={p.accent} open={p.open} progress={p.progress}/>}
   {p.kind==="login"&&<LoginSheetContent s={p.s} accent={p.accent} open={p.open} progress={p.progress}/>}
-  {p.kind==="create"&&<CreateDialogContent s={p.s} accent={p.accent} open={p.open} progress={p.progress}/>}
  </View>;
 }
 
@@ -394,11 +319,13 @@ function Mini(p:{s:nativeScreen;accent:string}){
  </View>;
 }
 
-function PageScroll(p:{offsets:Map<string,number>;onClearCache:()=>void;onClearRecent:()=>void}){
+function PageScroll(p:{offsets:Map<string,number>;onClearCache:()=>void}){
  const s=computed(()=>readScreen());
  const r=computed(()=>s().route||"home");
  const col=()=>tint(s().theme||"sun");
  const meta=()=>sections[r()]||sections.home;
+ const pullable=computed(()=>["daily","recommend","cloud"].includes(r()));
+ const refreshing=computed(()=>pullable()&&!!s().busy&&s().sheet!=="login");
  const key=computed(()=>r()==="list"?"list:"+s().listID:r()==="result"?"result:"+s().filter+":"+s().query:r());
  let scroller:YNode|undefined;
  let visible="";
@@ -411,17 +338,32 @@ function PageScroll(p:{offsets:Map<string,number>;onClearCache:()=>void;onClearR
     },25);
     return ()=>clearTimeout(timer);
  });
- return <Scroll ref={node=>{scroller=node;}} testID="page-scroll" style={{flex:1}} scrollEventThrottle={32}
-   onScroll={e=>{if(!e.stale&&visible&&visible===key()){
-      if(p.offsets.size>=48&&!p.offsets.has(visible))p.offsets.delete(p.offsets.keys().next().value||"");
-      p.offsets.set(visible,Math.max(0,e.offset.y));
-   }}} onScrollEnd={e=>{if(visible&&visible===key())p.offsets.set(visible,Math.max(0,e.offset.y));}}>
-   {r()!=="home"&&<View style={{paddingHorizontal:20,paddingTop:14,paddingBottom:18,gap:4}}>
-    <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:30,letterSpacing:.4,numberOfLines:2}}>{s().playlist||meta()[0]}</Text>
-   </View>}
-   {r()==="home"&&<View style={{height:6}}/>}
-   <Body s={s()} accent={col()} onClearCache={p.onClearCache} onClearRecent={p.onClearRecent}/>
-  </Scroll>;
+ const onScroll=(e:{stale?:boolean;offset:{y:number}})=>{if(!e.stale&&visible&&visible===key()){
+    if(p.offsets.size>=48&&!p.offsets.has(visible))p.offsets.delete(p.offsets.keys().next().value||"");
+    p.offsets.set(visible,Math.max(0,e.offset.y));
+ }};
+ const onScrollEnd=(e:{offset:{y:number}})=>{if(visible&&visible===key())p.offsets.set(visible,Math.max(0,e.offset.y));};
+ return <View style={{flex:1}}>
+  {pullable()?(
+   <Scroll ref={node=>{scroller=node;}} testID="page-scroll" style={{flex:1}} scrollEventThrottle={32}
+     onRefresh={()=>action("account-reload",r())} refreshing={refreshing()}
+     onScroll={onScroll} onScrollEnd={onScrollEnd}>
+     <View style={{paddingHorizontal:20,paddingTop:14,paddingBottom:18,gap:4}}>
+      <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:30,letterSpacing:.4,numberOfLines:2}}>{s().playlist||meta()[0]}</Text>
+     </View>
+     <Body s={s()} accent={col()} onClearCache={p.onClearCache}/>
+   </Scroll>
+  ):(
+   <Scroll ref={node=>{scroller=node;}} testID="page-scroll" style={{flex:1}} scrollEventThrottle={32}
+     onScroll={onScroll} onScrollEnd={onScrollEnd}>
+     {r()!=="home"&&<View style={{paddingHorizontal:20,paddingTop:14,paddingBottom:18,gap:4}}>
+      <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:30,letterSpacing:.4,numberOfLines:2}}>{s().playlist||meta()[0]}</Text>
+     </View>}
+     {r()==="home"&&<View style={{height:6}}/>}
+     <Body s={s()} accent={col()} onClearCache={p.onClearCache}/>
+   </Scroll>
+  )}
+ </View>;
 }
 
 function SearchPane(){
@@ -429,7 +371,7 @@ function SearchPane(){
  return <SearchBox screen={s()} accent={tint(s().theme||"sun")}/>;
 }
 
-function Shell(p:{offsets:Map<string,number>;onClearCache:()=>void;onClearRecent:()=>void}){
+function Shell(p:{offsets:Map<string,number>;onClearCache:()=>void}){
  const s=computed(()=>readScreen());
  const r=computed(()=>s().route||"home");
  const searchPage=computed(()=>["search","result","empty"].includes(r()));
@@ -444,7 +386,7 @@ function Shell(p:{offsets:Map<string,number>;onClearCache:()=>void;onClearRecent
    <Text style={{color:"#686E78",fontSize:10.5,letterSpacing:1.8,fontFamily:"monospace"}}>INTERLUDE</Text>
   </View>
 
-  {searchPage()?<SearchPane/>:<PageScroll offsets={p.offsets} onClearCache={p.onClearCache} onClearRecent={p.onClearRecent}/>}
+  {searchPage()?<SearchPane/>:<PageScroll offsets={p.offsets} onClearCache={p.onClearCache}/>}
 
   {!!s().feedback&&!s().sheet&&<Feedback s={s()}/>}
   {kb()<=0&&<Mini s={s()} accent={col()}/>}
@@ -492,8 +434,8 @@ function App(){
   });
  });
 
- const confirmKind=signal<""|"cache"|"recent">("");
- const confirmMounted=signal<""|"cache"|"recent">("");
+ const confirmKind=signal<""|"cache">("");
+ const confirmMounted=signal<""|"cache">("");
  const confirmProgress=signal(0);
  let confirmTween:ReturnType<typeof Animated.tween>|null=null;
  effect(()=>{
@@ -526,7 +468,7 @@ function App(){
  return <View style={{flex:1,alignItems:"center",backgroundColor:dark}}>
   <View style={{flex:1,width:"100%",maxWidth:550}}>
    {isPlayer()?<NativePlayer theme={screen().theme||"sun"} family={inkFamily} hasFeedback={!!screen().feedback} leftHand={!!screen().leftHand}/>:
-    <Shell offsets={offsets} onClearCache={()=>confirmKind.set("cache")} onClearRecent={()=>confirmKind.set("recent")}/>}
+    <Shell offsets={offsets} onClearCache={()=>confirmKind.set("cache")}/>}
    {!!sheetMounted()&&<SheetOverlay s={screen()} kind={sheetMounted()} accent={col()} progress={sheetProgress()} open={activeSheet()===sheetMounted()}/>}
    {(isPlayer()||!!activeSheet())&&!!screen().feedback&&<Feedback s={screen()} floating={true}/>}
    {confirmMounted()==="cache"&&<ConfirmDialog
@@ -538,16 +480,6 @@ function App(){
     open={confirmKind()==="cache"}
     onCancel={()=>confirmKind.set("")}
     onConfirm={()=>{confirmKind.set("");action("clear-cache","");}}
-   />}
-   {confirmMounted()==="recent"&&<ConfirmDialog
-    idPrefix="recent"
-    title="清空播放记录"
-    body={"确定要清空全部 "+(screen().tracks?.length||0)+" 条最近播放记录吗？清空后可在提示栏中撤销。"}
-    confirmLabel="确认清空"
-    progress={confirmProgress()}
-    open={confirmKind()==="recent"}
-    onCancel={()=>confirmKind.set("")}
-    onConfirm={()=>{confirmKind.set("");action("clear-recent","");}}
    />}
   </View>
  </View>;

@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/audio"
+	"github.com/nsgo-dev/nsgo/audio/stream"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/shenjing023/interlude/internal/catalog"
 )
@@ -23,6 +26,7 @@ type controller struct {
 	nativeItem       *playbackItem
 	nativeAdvance    func(dir int, play, ended bool)
 	player           *audio.Player
+	streamInput      *stream.Input
 	index            int
 	order            []int
 	position         time.Duration
@@ -63,7 +67,25 @@ func (p *controller) ensure() {
 	}
 	p.gen++
 	active := p.gen
-	p.player = audio.NewPlayer(p.cx, audio.Source{URI: p.activeItem().uri}, audio.PlayerOptions{
+	item := p.activeItem()
+	src := audio.Source{URI: item.uri}
+	if len(item.headers) > 0 && strings.HasPrefix(item.uri, "http") {
+		name := "audio.m4a"
+		if item.ext != "" {
+			name = "audio." + strings.TrimPrefix(item.ext, ".")
+		}
+		if in, err := stream.Open(context.Background(), stream.Source{
+			URI:     item.uri,
+			Headers: item.headers,
+			Name:    name,
+		}); err == nil {
+			p.streamInput = in
+			src = in.Source
+		} else {
+			log.Printf("stream proxy open failed: %v", err)
+		}
+	}
+	p.player = audio.NewPlayer(p.cx, src, audio.PlayerOptions{
 		OnLoad: func(duration time.Duration) {
 			if active == p.gen {
 				if p.nativeItem != nil && duration > 0 {
@@ -124,6 +146,10 @@ func (p *controller) closePlayer() {
 	if p.player != nil {
 		p.player.Close()
 		p.player = nil
+	}
+	if p.streamInput != nil {
+		p.streamInput.Close()
+		p.streamInput = nil
 	}
 	p.playing = false
 }

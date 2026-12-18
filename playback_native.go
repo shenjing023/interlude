@@ -5,8 +5,9 @@ import "time"
 // playbackItem is the native player's description of the active item. UI
 // themes and source adapters do not decide how it is opened or published.
 type playbackItem struct {
-	uri, title, artist, album string
-	duration                  time.Duration
+	uri, title, artist, album, ext string
+	headers                        map[string]string
+	duration                       time.Duration
 }
 
 func (p *controller) activeItem() playbackItem {

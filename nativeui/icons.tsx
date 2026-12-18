@@ -1,7 +1,7 @@
 import { Canvas } from "nsgo";
 import type { CanvasRenderingContext2D as Draw } from "nsgo";
 
-export type Glyph = "down" | "up" | "heart" | "forward" | "backward" | "power" | "sound" | "left" | "right" | "close" | "more" | "plus" | "home" | "search" | "local" | "settings" | "queue" | "clock" | "today" | "album" | "cloud" | "account" | "connect" | "repeat" | "repeat-one" | "shuffle";
+export type Glyph = "down" | "up" | "heart" | "forward" | "backward" | "power" | "sound" | "headphone" | "left" | "right" | "close" | "more" | "plus" | "home" | "search" | "local" | "settings" | "queue" | "clock" | "today" | "album" | "cloud" | "account" | "connect" | "repeat" | "repeat-one" | "shuffle";
 
 function triangle(c: Draw, a: number, y: number, b: number, yy: number, d: number, y3: number) {
   c.beginPath(); c.moveTo(a, y); c.lineTo(b, yy); c.lineTo(d, y3); c.closePath(); c.fill();
@@ -79,6 +79,11 @@ export function Icon(props: { glyph: Glyph; tint: string; size?: number; filled?
     }
     case "sound":
       [12, 8, 16, 10].forEach((h, i) => c.fillRect(3 + 5.1 * i, 12 - h / 2, 2.4, h)); break;
+    case "headphone":
+      c.beginPath(); c.arc(12, 12.5, 7.5, Math.PI, 0); c.stroke();
+      c.beginPath(); c.roundRect(3.2, 12.2, 3.6, 6.8, 1.8); c.stroke();
+      c.beginPath(); c.roundRect(17.2, 12.2, 3.6, 6.8, 1.8); c.stroke();
+      break;
     case "repeat":
     case "repeat-one":
       c.beginPath(); c.moveTo(4, 11); c.lineTo(4, 8); c.quadraticCurveTo(4, 6, 6, 6); c.lineTo(19, 6); c.stroke();

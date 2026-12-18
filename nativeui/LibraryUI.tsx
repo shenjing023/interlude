@@ -1,4 +1,4 @@
-import { Canvas, Text, View } from "nsgo";
+import { Canvas, Image, Text, View } from "nsgo";
 import type { ViewStyle } from "nsgo";
 import { action } from "interlude/full";
 import type { nativeTrack, nativeRow, nativeScreen } from "interlude/full";
@@ -68,14 +68,48 @@ export function Row(p:{data:nativeRow;index:number;accent:string;onPress?:()=>vo
    {!d().on&&<Icon glyph="right" size={15} tint="#5E646D"/>}
  </View>;
 }
+export function PlaylistGrid(p:{items:nativeRow[];accent:string}){
+ const groups=()=>{
+  const out:nativeRow[][]=[];
+  for(let i=0;i<p.items.length;i+=3)out.push(p.items.slice(i,i+3));
+  return out;
+ };
+ return <View testID="playlist-grid" style={{gap:16}}>
+  {groups().map((grp)=><View style={{flexDirection:"row",gap:10,alignItems:"flex-start"}}>
+   {grp.map((d)=><View testID={"row-"+(d.id||"")} role="button" accessible={true} focusable={true}
+    accessibilityLabel={[d.label,d.badge?"播放 "+d.badge:"",d.note].filter(Boolean).join("，")}
+    onPress={()=>action(d.action||"list",d.id||"")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent,borderRadius:12}}
+    style={{flex:1,gap:7}}>
+    <View style={{width:"100%",aspectRatio:1,borderRadius:12,overflow:"hidden",backgroundColor:card,borderWidth:1,borderColor:edge,alignItems:"center",justifyContent:"center"}}>
+     {d.cover?<Image src={d.cover} style={{position:"absolute",top:0,left:0,right:0,bottom:0,objectFit:"cover"}}/>:
+      <Icon glyph="album" size={26} tint="#5E646D"/>}
+     {!!d.badge&&<View style={{position:"absolute",top:6,left:6,flexDirection:"row",alignItems:"center",gap:3,paddingHorizontal:5.5,paddingVertical:2,borderRadius:7,backgroundColor:"rgba(11,13,15,0.56)"}}>
+      <Icon glyph="headphone" size={11} tint="#F2F0E8"/>
+      <Text style={{color:"#F2F0E8",fontSize:10.5,fontWeight:"600",numberOfLines:1}}>{d.badge}</Text>
+     </View>}
+    </View>
+    <Text style={{color:paper,fontSize:12.5,lineHeight:17,fontWeight:"500",numberOfLines:2}}>{d.label}</Text>
+   </View>)}
+   {grp.length<3&&<View style={{flex:1}}/>}
+   {grp.length<2&&<View style={{flex:1}}/>}
+  </View>)}
+ </View>;
+}
 function time(sec:number){
  const n=Math.max(0,Math.floor(sec||0));
  return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
 }
-export function Track(p:{data:nativeTrack;index:number;queue?:boolean;current?:boolean;readOnly?:boolean;accent:string}){
+export function Track(p:{data:nativeTrack;index:number;queue?:boolean;queueEditable?:boolean;current?:boolean;readOnly?:boolean;accent:string}){
  const d=()=>p.data, id=()=>d().id||"";
- const label=()=>[p.current?"当前曲目":"",d().title,d().vip?"VIP":"",d().artist,d().liked?"已喜欢":""].filter(Boolean).join("，");
- return <View style={{...row,gap:6,minHeight:64,paddingHorizontal:p.current?10:0,borderRadius:p.current?14:0,backgroundColor:p.current?"rgba(123,181,183,0.09)":"transparent",borderWidth:p.current?1:0,borderColor:p.current?"rgba(123,181,183,0.20)":"transparent",borderBottomWidth:1,borderBottomColor:p.current?"rgba(123,181,183,0.20)":hairline}}>
+ const unavailable=()=>d().playable===false;
+ const srcBadge=()=>{
+  if(d().source==="bilibili")return {label:"B站",fg:"#E89BB1",bg:"rgba(232,155,177,0.13)",bd:"rgba(232,155,177,0.34)"};
+  if(d().source==="youtube")return {label:"YT",fg:"#E48D8D",bg:"rgba(228,141,141,0.13)",bd:"rgba(228,141,141,0.34)"};
+  return null;
+ };
+ const label=()=>[p.current?"当前曲目":"",d().title,unavailable()?"暂无版权":"",srcBadge()?.label||"",d().vip?"VIP":"",d().artist,d().liked?"已喜欢":""].filter(Boolean).join("，");
+ const canDrop=()=>!!p.queue&&p.queueEditable!==false;
+ return <View style={{...row,gap:6,minHeight:64,opacity:unavailable()?.5:1,paddingHorizontal:p.current?10:0,borderRadius:p.current?14:0,backgroundColor:p.current?"rgba(123,181,183,0.09)":"transparent",borderWidth:p.current?1:0,borderColor:p.current?"rgba(123,181,183,0.20)":"transparent",borderBottomWidth:1,borderBottomColor:p.current?"rgba(123,181,183,0.20)":hairline}}>
   <View testID={"track-"+id()} role={p.readOnly?"text":"button"} accessible={true} focusable={!p.readOnly}
    accessibilityLabel={label()} onPress={()=>{if(!p.readOnly)action("play",id());}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}
    style={{...row,justifyContent:"flex-start",flex:1,minHeight:60,gap:12}} pressedStyle={{opacity:.72}}>
@@ -84,23 +118,25 @@ export function Track(p:{data:nativeTrack;index:number;queue?:boolean;current?:b
    </View>
    <View style={{flex:1,gap:4}}>
     <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
-     <Text style={{color:p.current?p.accent:paper,fontSize:15,fontWeight:"600",numberOfLines:1,flexShrink:1}}>{d().title}</Text>
+     <Text style={{color:p.current?p.accent:unavailable()?ash:paper,fontSize:15,fontWeight:"600",numberOfLines:1,flexShrink:1}}>{d().title}</Text>
+     {!!srcBadge()&&<View style={{paddingHorizontal:5,paddingVertical:1.5,borderRadius:5,backgroundColor:srcBadge()!.bg,borderWidth:1,borderColor:srcBadge()!.bd}}><Text style={{color:srcBadge()!.fg,fontSize:9.5,fontWeight:"700",letterSpacing:.4,fontFamily:"monospace"}}>{srcBadge()!.label}</Text></View>}
      {!!d().vip&&<View style={{paddingHorizontal:5.5,paddingVertical:1.5,borderRadius:5,backgroundColor:"rgba(228,184,106,0.14)",borderWidth:1,borderColor:"rgba(228,184,106,0.38)"}}><Text style={{color:"#E4B86A",fontSize:9.5,fontWeight:"700",letterSpacing:.6,fontFamily:"monospace"}}>VIP</Text></View>}
     </View>
-    <Text style={{color:ash,fontSize:12.5,numberOfLines:1}}>{[d().artist,d().note].filter(Boolean).join(" · ")}</Text>
+    <Text style={{color:ash,fontSize:12.5,numberOfLines:1}}>{[d().artist,unavailable()?"暂无版权":d().note].filter(Boolean).join(" · ")}</Text>
    </View>
    {!!d().liked&&<Icon glyph="heart" size={14} tint={p.accent} filled={true}/>}
    {!!d().seconds&&<Text style={{fontSize:11.5,color:"#6E747D",fontFamily:"monospace"}}>{time(d().seconds)}</Text>}
   </View>
   {!p.readOnly&&(p.queue&&p.current?<Text style={{width:44,textAlign:"center",fontSize:12,fontWeight:"600",color:p.accent}}>当前</Text>:
+   p.queue&&!canDrop()?null:
    <View testID={(p.queue?"drop-":"more-")+id()} role="button" accessible={true} focusable={true}
-   accessibilityLabel={(p.queue?"从队列移除：":"更多操作：")+d().title} onPress={()=>action(p.queue?"dequeue":"song",id())}
+   accessibilityLabel={(p.queue?"移出队列并取消喜欢：":"更多操作：")+d().title} onPress={()=>action(p.queue?"dequeue":"song",id())}
    style={{width:42,height:46,borderRadius:12,alignItems:"center",justifyContent:"center"}} pressedStyle={{backgroundColor:card}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}>
    <Icon glyph={p.queue?"close":"more"} size={19} tint={p.queue?ash:"#7B828B"}/>
   </View>)}
  </View>;
 }
-export function Hero(p:{styleKey?:string;accent:string;leftHand?:boolean}){
+export function Hero(p:{countNote?:string;accent:string;leftHand?:boolean}){
  return <View style={{height:268,borderRadius:24,overflow:"hidden",backgroundColor:dark,borderWidth:1,borderColor:"rgba(255,255,255,0.09)"}}>
   <Canvas style={{position:"absolute",left:0,right:0,bottom:0,top:0,pointerEvents:"none"}} draw={(c,b)=>{
     const z=Math.max(b.width/360,b.height/320);
@@ -117,17 +153,17 @@ export function Hero(p:{styleKey?:string;accent:string;leftHand?:boolean}){
     c.fillRect(0,0,b.width,b.height);
   }}/>
   <View testID="home-hero" role="button" accessible={true} focusable={true}
-   onPress={()=>action("nav-account","daily")} accessibilityLabel="打开每日推荐" pressedStyle={{opacity:.78}}
+   onPress={()=>action("nav","likes")} accessibilityLabel={["打开我喜欢的音乐",p.countNote].filter(Boolean).join("，")} pressedStyle={{opacity:.78}}
    focusVisibleStyle={{borderWidth:2,borderColor:p.accent}} style={{flex:1,justifyContent:"flex-end",alignItems:p.leftHand?"flex-end":"flex-start",padding:20,paddingLeft:p.leftHand?82:20,paddingRight:p.leftHand?20:82,gap:8}}>
    <View style={{paddingHorizontal:10,paddingVertical:4,borderRadius:999,backgroundColor:"rgba(11,13,15,0.52)",borderWidth:1,borderColor:"rgba(255,255,255,0.12)"}}>
-    <Text style={{color:p.accent,letterSpacing:1.6,fontSize:10.5,fontWeight:"600",fontFamily:"monospace"}}>HORIZON MIST</Text>
+    <Text style={{color:p.accent,letterSpacing:1.4,fontSize:10.5,fontWeight:"600",fontFamily:"monospace"}}>{p.countNote?"FAVORITES · "+p.countNote:"FAVORITES"}</Text>
    </View>
    <View style={{gap:4,alignItems:p.leftHand?"flex-end":"flex-start"}}>
-    <Text style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:32,letterSpacing:.5,numberOfLines:1}}>{singleTheme.label}</Text>
+    <Text style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:32,letterSpacing:.5,numberOfLines:1}}>我喜欢的音乐</Text>
    </View>
   </View>
-  <View testID="hero-play" role="button" focusable={true} accessible={true} accessibilityLabel="打开每日推荐"
-   onPress={()=>action("nav-account","daily")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:2,borderColor:p.accent}}
+  <View testID="hero-play" role="button" focusable={true} accessible={true} accessibilityLabel="播放我喜欢的音乐"
+   onPress={()=>action("play-likes","")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:2,borderColor:p.accent}}
    style={{position:"absolute",bottom:20,...(p.leftHand?{left:18}:{right:18}),width:52,height:52,borderRadius:26,backgroundColor:"#F2F0E8",justifyContent:"center",alignItems:"center"}}>
    <Icon glyph="power" size={23} tint={dark}/>
   </View>
@@ -137,26 +173,11 @@ export function Home(p:{s:nativeScreen;accent:string}){
  const rows=()=>p.s.rows||[];
  const discoverGlyph=(id?:string):Glyph=>id==="daily"?"today":id==="recommend"?"sound":id==="cloud"?"cloud":"album";
  return <View style={{gap:14}}>
-  <Hero styleKey={p.s.theme||"sun"} accent={p.accent} leftHand={!!p.s.leftHand}/>
-  {/* Mochy-style visual square cards for Liked & Recently Played */}
-  <View style={{...row,gap:12}}>
-   {rows().slice(0,2).map((d,i)=><View testID={"row-"+d.id} role="button" focusable={true} accessible={true}
-     accessibilityLabel={d.label+"，"+d.note} onPress={()=>action("nav",d.id||"")} pressedStyle={{opacity:.78}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}
-     style={{flex:1,backgroundColor:i===0?"rgba(123,181,183,0.12)":card,borderWidth:1,borderColor:i===0?"rgba(123,181,183,0.24)":edge,borderRadius:20,minHeight:110,padding:16,justifyContent:"space-between"}}>
-     <View style={row}>
-      <View style={{width:40,height:40,borderRadius:14,backgroundColor:i===0?"rgba(123,181,183,0.18)":"rgba(255,255,255,0.06)",alignItems:"center",justifyContent:"center"}}>
-       <Icon glyph={i===0?"heart":"clock"} filled={i===0} size={20} tint={i===0?p.accent:"#D8D6CF"}/>
-      </View>
-      <Text style={{fontSize:11.5,color:i===0?p.accent:ash,fontFamily:"monospace"}}>{d.note}</Text>
-     </View>
-     <Text style={{fontSize:15,color:"#F2F0E8",fontWeight:"700",numberOfLines:1}}>{d.label}</Text>
-   </View>)}
-  </View>
+  <Hero countNote={rows()[0]?.note} accent={p.accent} leftHand={!!p.s.leftHand}/>
 
   <Caption label="探索" end={p.s.auth==="connected"?"网易云已登录":"未登录"}/>
-  {/* Visual 3-card discovery shelf instead of flat settings-like rows */}
   <View style={{...row,gap:10,alignItems:"stretch"}}>
-   {rows().slice(2,5).map((d)=><View testID={"row-"+d.id} role="button" focusable={true} accessible={true}
+   {rows().slice(1,4).map((d)=><View testID={"row-"+d.id} role="button" focusable={true} accessible={true}
      accessibilityLabel={[d.label,d.note].filter(Boolean).join("，")} onPress={()=>action(d.action||"",d.id||"")} pressedStyle={{opacity:.75}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}
      style={{flex:1,backgroundColor:card,borderWidth:1,borderColor:edge,borderRadius:18,minHeight:108,padding:13,justifyContent:"space-between",gap:10}}>
      <View style={{width:34,height:34,borderRadius:11,backgroundColor:"rgba(255,255,255,0.05)",alignItems:"center",justifyContent:"center"}}>
@@ -168,11 +189,5 @@ export function Home(p:{s:nativeScreen;accent:string}){
      </View>
    </View>)}
   </View>
-
-  <View style={{...row,paddingTop:8}}>
-    <Text style={{fontSize:13,color:"#C7C9CE",fontWeight:"700",letterSpacing:1}}>我的歌单</Text>
-    <Btn id="row-create" label="＋ 新建" flat={true} shade={p.accent} run={()=>action("nav","create")}/>
-  </View>
-  {rows().length>5&&<View>{rows().slice(5).map((d,i)=><Row data={d} index={i} accent={p.accent}/>)}</View>}
  </View>;
 }

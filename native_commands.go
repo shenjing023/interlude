@@ -25,9 +25,6 @@ func (a *nativeApp) shortcuts() {
 func (a *nativeApp) toggle() {
 	a.playErr = ""
 	a.p.media(core.MediaCommand{Kind: core.MediaTogglePlayPause})
-	if a.p.playing {
-		a.record(a.current)
-	}
 	a.refresh()
 }
 func (a *nativeApp) showCommands() {
@@ -103,8 +100,6 @@ func (a *nativeApp) command(raw, filter string) bool {
 		a.openSheet("queue")
 	case "歌词":
 		a.navTo("player")
-	case "最近":
-		a.navTo("recent")
 	case "收藏":
 		a.navTo("likes")
 	case "撤销":

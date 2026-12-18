@@ -16,9 +16,11 @@ import (
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/shenjing023/interlude/internal/audiocache"
+	"github.com/shenjing023/interlude/internal/bilibili"
 	"github.com/shenjing023/interlude/internal/catalog"
 	"github.com/shenjing023/interlude/internal/netease"
 	"github.com/shenjing023/interlude/internal/state"
+	"github.com/shenjing023/interlude/internal/youtube"
 )
 
 var (
@@ -34,7 +36,7 @@ func (hiddenScrollbar) Scrollbar(_ *core.Scope, _ *core.Ref, _ bool) core.Node {
 
 // One navigation stack and one player are used by all themes, offline and connected.
 var nativeRoutes = []string{
-	"home", "list", "likes", "recent", "search", "result", "empty", "player",
+	"home", "list", "likes", "search", "result", "empty", "player",
 	"settings", "cloud", "recommend", "daily",
 }
 
@@ -44,17 +46,18 @@ type nativeTrack struct {
 	Liked, Playable, VIP            bool
 }
 type nativeRow struct {
-	ID, Label, Note, Action string
-	On                      bool
+	ID, Label, Note, Action, Cover, Badge string
+	On                                    bool
 }
 type nativeCollection struct {
-	ID, Name, Note string
-	Songs          []string
+	ID, Name, Note, Cover, Badge string
+	Songs                        []string
 }
 type nativeScreen struct {
-	ListID, ActiveTab, Feedback, Current, NextTitle, PlayMode, CacheSize               string
+	ListID, ActiveTab, Feedback, Current, NextTitle, PlayMode, CacheSize, AppVersion   string
+	QueueTitle                                                                         string
 	Sheet                                                                              string
-	CanUndo, QueueOpen                                                                 bool
+	CanUndo, QueueOpen, QueueEditable                                                  bool
 	Prompt, QueueSize, CacheCount                                                      int
 	Route, Theme, Problem, Query, Filter, Notice, Selected, Playlist, Auth, Handle, QR string
 	CanBack, Busy, Random, LeftHand                                                    bool
@@ -77,12 +80,11 @@ type nativePlayback struct {
 	Problem            string
 }
 type nativePrefs struct {
-	Fixed         catalog.Style
-	PlayMode      string
-	LeftHand      bool
-	Likes, Recent []string
-	Mixes         []nativeCollection
-	Saved         []nativeTrack
+	Fixed    catalog.Style
+	PlayMode string
+	LeftHand bool
+	Likes    []string
+	Saved    []nativeTrack
 }
 type nativeApp struct {
 	cx                                   *core.Scope
@@ -97,13 +99,16 @@ type nativeApp struct {
 	prefs                                nativePrefs
 	cache                                *audiocache.Cache
 	selected, playlist, current, query   string
+	playCtxTitle                         string
+	playCtxIDs                           []string
 	filter                               string
 	problem, notice, handle              string
-	queue                                []string
-	sheet, sheetFrom                     string
+	sheet                                string
 	playErr                              string
 	searchEpoch, accountEpoch, playEpoch uint64
 	searchRows                           []nativeTrack
+	searchPending                        int
+	searchErrs                           []string
 	searchBusy                           bool
 	remoteTrack                          map[string]nativeTrack
 	remoteMix                            map[string]nativeCollection
@@ -111,6 +116,8 @@ type nativeApp struct {
 	remoteURL                            map[string]cachedNeteaseStream
 	remoteLyrics                         map[string][]nativeLyric
 	ncm                                  *netease.Client
+	bili                                 *bilibili.Client
+	yt                                   *youtube.Client
 	ncmSession                           netease.Session
 	ncmPath                              string
 	secretStore                          core.Secrets
@@ -132,7 +139,7 @@ func fullRoot(cx *core.Scope) core.Node {
 	return node
 }
 func newNativeApp(cx *core.Scope) *nativeApp {
-	a := &nativeApp{cx: cx, route: "home", filter: "netease", remoteTrack: map[string]nativeTrack{}, remoteMix: map[string]nativeCollection{}, remotePages: map[string][]string{}, remoteURL: map[string]cachedNeteaseStream{}, remoteLyrics: map[string][]nativeLyric{}, ncm: netease.NewClient()}
+	a := &nativeApp{cx: cx, route: "home", filter: "all", remoteTrack: map[string]nativeTrack{}, remoteMix: map[string]nativeCollection{}, remotePages: map[string][]string{}, remoteURL: map[string]cachedNeteaseStream{}, remoteLyrics: map[string][]nativeLyric{}, ncm: netease.NewClient(), bili: bilibili.NewClient(), yt: youtube.NewClient()}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.screen = core.NewSignal(cx, &nativeScreen{})
 	a.player = core.NewSignal(cx, &nativePlayback{})
@@ -191,13 +198,8 @@ func (a *nativeApp) save() bool {
 }
 
 func (a *nativeApp) openSheet(name string) {
-	if !slices.Contains([]string{"queue", "song", "add", "create", "login"}, name) {
+	if !slices.Contains([]string{"queue", "song", "login"}, name) {
 		return
-	}
-	if name == "create" {
-		a.sheetFrom = a.sheet
-	} else {
-		a.sheetFrom = ""
 	}
 	a.sheet = name
 	a.problem = ""
@@ -208,19 +210,13 @@ func (a *nativeApp) closeSheet() {
 	if a.sheet == "" {
 		return
 	}
-	if a.sheet == "create" && a.sheetFrom == "add" {
-		a.sheet = "add"
-		a.sheetFrom = ""
-	} else {
-		a.sheet = ""
-		a.sheetFrom = ""
-	}
+	a.sheet = ""
 	a.problem = ""
 	a.notice = ""
 	a.refresh()
 }
 func (a *nativeApp) navTo(route string) {
-	if slices.Contains([]string{"song", "add", "create", "login"}, route) {
+	if slices.Contains([]string{"song", "login"}, route) {
 		a.openSheet(route)
 		return
 	}
@@ -228,7 +224,6 @@ func (a *nativeApp) navTo(route string) {
 		return
 	}
 	a.sheet = ""
-	a.sheetFrom = ""
 	a.push(route)
 	if route != "search" {
 		a.prompt = 0
@@ -268,7 +263,6 @@ func (a *nativeApp) tab(route string) {
 		return
 	}
 	a.sheet = ""
-	a.sheetFrom = ""
 	a.searchEpoch++
 	a.searchBusy = false
 	a.nav = nil
@@ -311,58 +305,41 @@ func (a *nativeApp) tracks(ids []string) []nativeTrack {
 	}
 	return r
 }
-func (a *nativeApp) asset(id, provider string) (uri string, ok bool) {
-	if !strings.HasPrefix(id, "r:netease:") || provider != "netease" {
-		return "", false
+func (a *nativeApp) asset(id, provider string) (uri, ext string, headers map[string]string, ok bool) {
+	if provider == "" || a.sourceFor(id) != provider {
+		return "", "", nil, false
 	}
 	if a.cache != nil {
 		if p, ok := a.cache.Path(id); ok {
-			return p, true
+			return p, "", nil, true
 		}
 	}
 	st, ok := a.remoteURL[id]
 	if !ok || st.url == "" || !time.Now().Before(st.expires) {
-		return "", false
+		return "", "", nil, false
 	}
-	return st.url, true
+	return st.url, st.ext, st.headers, true
 }
 func (a *nativeApp) assign(id, source string, play, record bool) bool {
 	t, ok := a.track(id)
 	if !ok {
 		return false
 	}
-	uri, ok := a.asset(id, source)
+	uri, ext, headers, ok := a.asset(id, source)
 	if !ok {
 		return false
 	}
-	if id != a.current {
+	if id != a.current || a.p.nativeItem == nil || a.p.nativeItem.uri != uri {
 		a.p.closePlayer()
 		a.p.position = 0
-		a.p.nativeItem = &playbackItem{uri: uri, title: t.Title, artist: t.Artist, album: "间奏", duration: time.Duration(t.Seconds) * time.Second}
+		a.p.nativeItem = &playbackItem{uri: uri, title: t.Title, artist: t.Artist, album: "间奏", ext: ext, headers: headers, duration: time.Duration(t.Seconds) * time.Second}
 	}
 	a.playErr = ""
 	a.current = id
-	if !slices.Contains(a.queue, id) {
-		a.queue = append(a.queue, id)
-	}
 	a.p.set(play)
 	a.p.publish()
-	if record && play {
-		a.record(id)
-	}
 	a.updatePlayer("")
 	return true
-}
-func (a *nativeApp) record(id string) {
-	before := a.prefs.Recent
-	last := slices.DeleteFunc(slices.Clone(a.prefs.Recent), func(t string) bool { return t == id })
-	a.prefs.Recent = append([]string{id}, last...)
-	if len(a.prefs.Recent) > 60 {
-		a.prefs.Recent = a.prefs.Recent[:60]
-	}
-	if !a.save() {
-		a.prefs.Recent = before
-	}
 }
 func (a *nativeApp) updatePlayer(problem string) {
 	if problem != "" {
@@ -397,80 +374,135 @@ func (a *nativeApp) cyclePlayMode() {
 	a.refresh()
 }
 func (a *nativeApp) sourceFor(id string) string {
-	if strings.HasPrefix(id, "r:netease:") {
+	switch {
+	case strings.HasPrefix(id, "r:netease:"):
 		return "netease"
+	case strings.HasPrefix(id, "r:bilibili:"):
+		return "bilibili"
+	case strings.HasPrefix(id, "r:youtube:"):
+		return "youtube"
+	default:
+		return ""
 	}
-	return ""
+}
+func (a *nativeApp) queueIDs() []string {
+	if len(a.playCtxIDs) > 0 {
+		return a.playCtxIDs
+	}
+	return a.likeIDs()
+}
+func (a *nativeApp) queueTitle() string {
+	if len(a.playCtxIDs) > 0 && a.playCtxTitle != "" {
+		return a.playCtxTitle
+	}
+	return "我喜欢的音乐"
+}
+func (a *nativeApp) queueIsLikes() bool {
+	return len(a.playCtxIDs) == 0
+}
+func (a *nativeApp) clearPlayContext() {
+	a.playCtxTitle = ""
+	a.playCtxIDs = nil
+}
+func (a *nativeApp) setPlayContext(title string, ids []string) {
+	a.playCtxTitle = strings.TrimSpace(title)
+	a.playCtxIDs = slices.Clone(ids)
+}
+func (a *nativeApp) canPlay(id string) bool {
+	if a.sourceFor(id) == "" {
+		return false
+	}
+	if t, ok := a.track(id); ok && !t.Playable {
+		return false
+	}
+	return true
 }
 func (a *nativeApp) advance(dir int, play, ended bool) {
-	if len(a.queue) == 0 {
-		a.p.set(false)
-		a.updatePlayer("")
-		return
-	}
 	if ended && a.playMode() == "single" {
 		a.p.rewindSelected(play, true)
 		a.updatePlayer("")
 		return
 	}
-	if a.playMode() == "shuffle" && len(a.queue) > 1 {
-		candidates := make([]string, 0, len(a.queue)-1)
-		for _, id := range a.queue {
-			if id != a.current && a.sourceFor(id) != "" {
+	queue := a.queueIDs()
+	if len(queue) == 0 {
+		a.p.set(false)
+		a.updatePlayer("")
+		return
+	}
+	if a.playMode() == "shuffle" {
+		candidates := make([]string, 0, len(queue))
+		for _, id := range queue {
+			if (id != a.current || len(queue) == 1) && a.canPlay(id) {
 				candidates = append(candidates, id)
 			}
 		}
 		if len(candidates) > 0 {
 			id := candidates[rand.IntN(len(candidates))]
+			if id == a.current {
+				a.p.rewindSelected(play, ended)
+				a.updatePlayer("")
+				return
+			}
 			source := a.sourceFor(id)
 			if a.assign(id, source, play, true) {
-				if strings.HasPrefix(id, "r:netease:") {
+				if source == "netease" {
 					a.ensureNeteaseLyrics(id)
 				}
 				a.refresh()
 				return
 			}
-			if strings.HasPrefix(id, "r:netease:") {
-				a.playNeteaseTrack(id, false, dir)
-				return
-			}
+			a.playRemoteTrack(id, false, dir)
+			return
 		}
 	}
-	at := slices.Index(a.queue, a.current)
-	for n := 0; n < len(a.queue); n++ {
-		at = nextIndex(at, dir, len(a.queue))
-		id := a.queue[at]
+	at := slices.Index(queue, a.current)
+	for n := 0; n < len(queue); n++ {
+		at = nextIndex(at, dir, len(queue))
+		id := queue[at]
 		if id == a.current {
 			a.p.rewindSelected(play, ended)
 			a.updatePlayer("")
 			return
 		}
-		source := a.sourceFor(id)
-		if source == "" {
+		if !a.canPlay(id) {
 			continue
 		}
+		source := a.sourceFor(id)
 		if a.assign(id, source, play, true) {
-			if strings.HasPrefix(id, "r:netease:") {
+			if source == "netease" {
 				a.ensureNeteaseLyrics(id)
 			}
 			a.refresh()
 			return
 		}
-		if strings.HasPrefix(id, "r:netease:") {
-			a.playNeteaseTrack(id, false, dir)
-			return
-		}
+		a.playRemoteTrack(id, false, dir)
+		return
 	}
 	a.p.set(false)
 	a.updatePlayer("")
 }
 func (a *nativeApp) play(id string) {
-	if _, ok := a.track(id); !ok {
+	t, ok := a.track(id)
+	if !ok {
 		return
 	}
+	if !t.Playable {
+		a.inform("该曲目暂无网易云版权，无法播放", nil, nil)
+		return
+	}
+	switch a.route {
+	case "daily":
+		a.setPlayContext("每日推荐", a.remotePages["daily"])
+	case "list":
+		if m, ok := a.collection(a.playlist); ok && len(m.Songs) > 0 {
+			a.setPlayContext(m.Name, m.Songs)
+		}
+	case "likes", "search", "result":
+		a.clearPlayContext()
+	}
 	a.selected = id
-	if strings.HasPrefix(id, "r:netease:") {
-		a.playNeteaseTrack(id, true, 0)
+	if a.sourceFor(id) != "" {
+		a.playRemoteTrack(id, true, 0)
 		return
 	}
 	a.fail("暂不支持播放该曲目")

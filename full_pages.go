@@ -1,13 +1,37 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/shenjing023/interlude/internal/catalog"
 )
+
+//go:embed nsgo.yaml
+var embeddedNSGoYAML string
+
+var cachedAppVersion = parseNSGoVersion(embeddedNSGoYAML)
+
+func parseNSGoVersion(raw string) string {
+	var ver, build string
+	for _, line := range strings.Split(raw, "\n") {
+		s := strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(s, "version:"); ok {
+			ver = strings.TrimSpace(v)
+		} else if b, ok := strings.CutPrefix(s, "build_number:"); ok {
+			build = strings.TrimSpace(b)
+		}
+	}
+	if ver == "" {
+		return ""
+	}
+	if build != "" {
+		return fmt.Sprintf("v%s (%s)", ver, build)
+	}
+	return "v" + ver
+}
 
 func rowFor(id, label, note, action string) nativeRow {
 	return nativeRow{ID: id, Label: label, Note: note, Action: action}
@@ -28,11 +52,6 @@ func formatCacheBytes(n int64) string {
 func (a *nativeApp) collection(id string) (nativeCollection, bool) {
 	if m, ok := a.remoteMix[id]; ok {
 		return m, true
-	}
-	for _, m := range a.prefs.Mixes {
-		if m.ID == id {
-			return m, true
-		}
 	}
 	return nativeCollection{}, false
 }
@@ -58,20 +77,19 @@ func (a *nativeApp) likeIDs() []string {
 	}
 	return out
 }
-func (a *nativeApp) mixRows() []nativeRow {
-	rows := make([]nativeRow, 0, len(a.prefs.Mixes))
-	for _, m := range a.prefs.Mixes {
-		rows = append(rows, rowFor(m.ID, m.Name, strconv.Itoa(len(a.tracks(m.Songs)))+" 首", "list"))
-	}
-	return rows
-}
 func (a *nativeApp) accountRows(route string) (rows []nativeRow, tracks []nativeTrack) {
 	if a.authStatus != "connected" {
-		return []nativeRow{rowFor("login", "登录网易云音乐", "扫码同步个人歌单与推荐", "nav")}, nil
+		if route != "recommend" {
+			return []nativeRow{rowFor("login", "登录网易云音乐", "扫码同步个人歌单与推荐", "nav")}, nil
+		}
+		rows = append(rows, rowFor("login", "登录网易云音乐", "扫码解锁个性化每日推荐与完整歌单", "nav"))
 	}
 	for _, id := range a.remotePages[route] {
 		if m, ok := a.remoteMix[id]; ok {
-			rows = append(rows, rowFor(id, m.Name, m.Note, "list"))
+			r := rowFor(id, m.Name, m.Note, "list")
+			r.Cover = m.Cover
+			r.Badge = m.Badge
+			rows = append(rows, r)
 		}
 		if t, ok := a.track(id); ok {
 			tracks = append(tracks, t)
@@ -83,14 +101,16 @@ func (a *nativeApp) refresh() {
 	if a.screen == nil {
 		return
 	}
+	queue := a.queueIDs()
+	likes := a.likeIDs()
 	p := a.problem
 	n := a.notice
-	s := nativeScreen{Route: a.route, ListID: a.playlist, ActiveTab: a.primaryTab(), Current: a.current, QueueSize: len(a.queue), Sheet: a.sheet, QueueOpen: a.sheet == "queue", PlayMode: a.playMode(), Prompt: a.prompt, Theme: a.theme, CanBack: len(a.nav) > 0, Random: a.prefs.Fixed == "", Selected: a.selected,
+	s := nativeScreen{Route: a.route, ListID: a.playlist, ActiveTab: a.primaryTab(), Current: a.current, QueueSize: len(queue), QueueTitle: a.queueTitle(), QueueEditable: a.queueIsLikes(), AppVersion: cachedAppVersion, Sheet: a.sheet, QueueOpen: a.sheet == "queue", PlayMode: a.playMode(), Prompt: a.prompt, Theme: a.theme, CanBack: len(a.nav) > 0, Random: a.prefs.Fixed == "", Selected: a.selected,
 		Query: a.query, Filter: a.filter, Problem: p, Notice: n, Auth: a.authStatus, Handle: a.handle, QR: a.qr, LeftHand: a.prefs.LeftHand,
 		SheetRows: []nativeRow{}, Rows: []nativeRow{}, Tracks: []nativeTrack{}, QueueTracks: []nativeTrack{}}
 	switch a.sheet {
 	case "queue":
-		s.QueueTracks = a.tracks(a.queue)
+		s.QueueTracks = a.tracks(queue)
 	case "song":
 		if t, ok := a.track(a.selected); ok {
 			s.SheetTrack = t
@@ -103,25 +123,6 @@ func (a *nativeApp) refresh() {
 				like = "取消喜欢"
 			}
 			s.SheetRows = []nativeRow{rowFor(t.ID, label, "", "play"), rowFor(t.ID, like, "", "favorite")}
-			if t.ID != a.current && a.sourceFor(t.ID) != "" {
-				s.SheetRows = append(s.SheetRows, rowFor(t.ID, "下一首播放", "不打断当前歌曲", "play-next"))
-				if !slices.Contains(a.queue, t.ID) {
-					s.SheetRows = append(s.SheetRows, rowFor(t.ID, "加入队尾", "", "enqueue"))
-				}
-			}
-			s.SheetRows = append(s.SheetRows, rowFor("add", "添加到自建歌单", "", "nav"))
-		}
-	case "add":
-		if t, ok := a.track(a.selected); ok {
-			s.SheetTrack = t
-		}
-		for _, m := range a.prefs.Mixes {
-			r := rowFor(m.ID, m.Name, fmt.Sprintf("%d / 50 首", len(a.tracks(m.Songs))), "add-to")
-			r.On = slices.Contains(m.Songs, a.selected)
-			if r.On {
-				r.Note = "已在歌单中"
-			}
-			s.SheetRows = append(s.SheetRows, r)
 		}
 	case "login":
 		s.Busy = a.authBusy
@@ -130,44 +131,43 @@ func (a *nativeApp) refresh() {
 		s.Feedback = f.text
 		s.CanUndo = f.restore != nil
 	}
-	if len(a.queue) > 1 {
-		i := slices.Index(a.queue, a.current)
-		for n := 1; n < len(a.queue); n++ {
-			id := a.queue[(i+n)%len(a.queue)]
-			if t, ok := a.track(id); ok && a.sourceFor(id) != "" {
-				s.NextTitle = t.Title
-				break
+	if len(queue) > 0 {
+		i := slices.Index(queue, a.current)
+		if i < 0 {
+			for _, id := range queue {
+				if t, ok := a.track(id); ok && a.canPlay(id) {
+					s.NextTitle = t.Title
+					break
+				}
+			}
+		} else if len(queue) > 1 {
+			for step := 1; step < len(queue); step++ {
+				id := queue[(i+step)%len(queue)]
+				if t, ok := a.track(id); ok && a.canPlay(id) {
+					s.NextTitle = t.Title
+					break
+				}
 			}
 		}
 	}
 	switch a.route {
 	case "home":
 		s.Rows = []nativeRow{
-			rowFor("likes", "我喜欢的音乐", fmt.Sprintf("%d 首", len(a.likeIDs())), "nav"),
-			rowFor("recent", "最近播放", fmt.Sprintf("%d 首", len(a.tracks(a.prefs.Recent))), "nav"),
+			rowFor("likes", "我喜欢的音乐", fmt.Sprintf("%d 首", len(likes)), "nav"),
 			rowFor("daily", "每日推荐", "", "nav-account"),
 			rowFor("recommend", "推荐歌单", "", "nav-account"),
 			rowFor("cloud", "我的网易云歌单", "", "nav-account"),
 		}
-		s.Rows = append(s.Rows, a.mixRows()...)
 	case "list":
 		if m, ok := a.collection(a.playlist); ok {
 			s.Playlist = m.Name
-			if s.Notice == "" {
-				s.Notice = m.Note
-			}
 			s.Tracks = a.tracks(m.Songs)
-			if len(s.Tracks) > 0 {
-				s.Rows = []nativeRow{rowFor(m.ID, "播放全部", "按当前歌单顺序播放", "play-list")}
-			}
 		}
 		if a.sheet != "login" {
 			s.Busy = a.authBusy
 		}
 	case "likes":
-		s.Tracks = a.tracks(a.likeIDs())
-	case "recent":
-		s.Tracks = a.tracks(a.prefs.Recent)
+		s.Tracks = a.tracks(likes)
 	case "result":
 		for _, r := range a.searchRows {
 			if t, ok := a.track(r.ID); ok {
@@ -183,9 +183,6 @@ func (a *nativeApp) refresh() {
 		}
 	case "cloud", "recommend", "daily":
 		s.Rows, s.Tracks = a.accountRows(a.route)
-		if a.authStatus == "connected" {
-			s.Rows = append(s.Rows, rowFor(a.route, "刷新列表", "", "account-reload"))
-		}
 		if a.sheet != "login" {
 			s.Busy = a.authBusy
 		}
@@ -224,7 +221,7 @@ func (a *nativeApp) refresh() {
 func (a *nativeApp) action(kind, id string) {
 	a.notice = ""
 	a.problem = ""
-	if slices.Contains([]string{"play-list", "enqueue", "play-next", "dequeue", "clear-recent", "add-to"}, kind) && !a.commitFavorite() {
+	if slices.Contains([]string{"play-list", "play-likes"}, kind) && !a.commitFavorite() {
 		return
 	}
 	switch kind {
@@ -239,13 +236,20 @@ func (a *nativeApp) action(kind, id string) {
 		a.openSheet("queue")
 	case "close-queue", "close-sheet":
 		a.closeSheet()
+	case "search-filter":
+		a.filter = normalizeSearchFilter(id)
+		if strings.TrimSpace(a.query) != "" {
+			a.search(a.query, a.filter, false)
+			return
+		}
+		a.refresh()
 	case "retry-search":
 		a.search(a.query, a.filter, false)
 	case "retry-play":
 		a.playErr = ""
-		if strings.HasPrefix(a.current, "r:netease:") {
+		if a.sourceFor(a.current) != "" {
 			delete(a.remoteURL, a.current)
-			a.playNeteaseTrack(a.current, false, 0)
+			a.playRemoteTrack(a.current, false, 0)
 			return
 		}
 		a.p.set(true)
@@ -261,29 +265,39 @@ func (a *nativeApp) action(kind, id string) {
 		}
 	case "list":
 		a.list(id)
+	case "play-likes":
+		a.clearPlayContext()
+		for _, t := range a.likeIDs() {
+			if a.canPlay(t) {
+				a.settleMessage()
+				a.selected = t
+				a.playRemoteTrack(t, true, 0)
+				return
+			}
+		}
+		a.inform("还没有喜欢的歌曲", nil, nil)
 	case "play-list":
 		m, ok := a.collection(id)
 		if !ok {
 			return
 		}
-		queue := make([]string, 0, len(m.Songs))
 		for _, t := range m.Songs {
-			if strings.HasPrefix(t, "r:netease:") {
-				queue = append(queue, t)
+			if a.canPlay(t) {
+				a.settleMessage()
+				a.setPlayContext(m.Name, m.Songs)
+				a.selected = t
+				a.playRemoteTrack(t, true, 0)
+				return
 			}
 		}
-		if len(queue) == 0 {
-			a.fail("这张歌单没有可播放的曲目")
-			return
-		}
-		a.settleMessage()
-		a.queue = queue
-		a.selected = queue[0]
-		a.playNeteaseTrack(queue[0], true, 0)
+		a.fail("这张歌单没有可播放的曲目")
 	case "play":
 		if a.sheet == "queue" {
 			a.sheet = ""
-			a.sheetFrom = ""
+			if !a.canPlay(id) {
+				a.inform("该曲目暂无网易云版权，无法播放", nil, nil)
+				return
+			}
 			if id == a.current {
 				if a.route != "player" {
 					a.navTo("player")
@@ -292,13 +306,12 @@ func (a *nativeApp) action(kind, id string) {
 				}
 				return
 			}
-			a.playNeteaseTrack(id, a.route != "player", 0)
+			a.playRemoteTrack(id, a.route != "player", 0)
 			a.refresh()
 			return
 		}
 		wasSongSheet := a.sheet == "song"
 		a.sheet = ""
-		a.sheetFrom = ""
 		if id == a.current && wasSongSheet {
 			a.navTo("player")
 			return
@@ -315,19 +328,16 @@ func (a *nativeApp) action(kind, id string) {
 	case "favorite":
 		if a.sheet == "song" {
 			a.sheet = ""
-			a.sheetFrom = ""
 		}
 		a.favorite(id)
 	case "now-like":
 		a.favorite(a.current)
 	case "play-mode":
 		a.cyclePlayMode()
-	case "enqueue", "play-next", "dequeue":
-		if a.sheet == "song" {
-			a.sheet = ""
-			a.sheetFrom = ""
+	case "dequeue":
+		if a.queueIsLikes() {
+			a.favorite(id)
 		}
-		a.editQueue(kind, id)
 	case "account-reload":
 		a.reloadAccount(id)
 	case "clear-cache":
@@ -336,18 +346,12 @@ func (a *nativeApp) action(kind, id string) {
 				if err := a.cache.Clear(); err != nil {
 					a.fail("清空音频缓存失败")
 				} else {
-					a.notice = "已清空音频缓存"
-					a.refresh()
+					a.inform("已清空音频缓存", nil, nil)
 				}
 			} else {
-				a.notice = "当前没有已缓存的音频"
-				a.refresh()
+				a.inform("当前没有已缓存的音频", nil, nil)
 			}
 		}
-	case "clear-recent":
-		a.clearHistory()
-	case "add-to":
-		a.addToMix(id)
 	case "theme":
 		if _, ok := catalog.ThemeFor(catalog.Style(id)); ok {
 			oldTheme, oldFixed := a.theme, a.prefs.Fixed
@@ -389,38 +393,5 @@ func (a *nativeApp) submit(kind, text, ext string) {
 		if !a.command(text, ext) {
 			a.search(text, ext, false)
 		}
-	case "create":
-		name := strings.TrimSpace(text)
-		if len([]rune(name)) == 0 || len([]rune(name)) > 30 {
-			a.fail("歌单名需为 1–30 个字符")
-			return
-		}
-		if len(a.prefs.Mixes) >= 24 {
-			a.fail("本地歌单已达上限")
-			return
-		}
-		if slices.ContainsFunc(a.prefs.Mixes, func(s nativeCollection) bool { return s.Name == name }) {
-			a.fail("已有同名歌单")
-			return
-		}
-		id := fmt.Sprintf("user:%d", len(a.prefs.Mixes)+1)
-		m := nativeCollection{ID: id, Name: name, Note: "本地歌单"}
-		fromAdd := a.sheetFrom == "add" && a.selected != ""
-		if fromAdd {
-			m.Songs = []string{a.selected}
-		}
-		a.prefs.Mixes = append(a.prefs.Mixes, m)
-		if !a.save() {
-			a.prefs.Mixes = a.prefs.Mixes[:len(a.prefs.Mixes)-1]
-			a.refresh()
-			return
-		}
-		a.sheet = ""
-		a.sheetFrom = ""
-		if fromAdd {
-			a.inform("已创建歌单《"+name+"》并加入当前歌曲", nil, nil)
-			return
-		}
-		a.list(id)
 	}
 }

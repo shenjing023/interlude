@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -91,6 +90,11 @@ func TestNativeFullMainFlow(t *testing.T) {
 	app, m := nativeTestApp(t, 390, 844)
 	id := seedNeteaseTrack(t, app, m, "r:netease:1001", "晚潮来信")
 	nativeView(t, app, "page-home")
+	app.Find("id:home-hero")
+	app.Find("id:hero-play")
+	if len(app.Query("id:row-likes")) != 0 || len(app.Query("id:row-recent")) != 0 || len(app.Query("id:row-create")) != 0 {
+		t.Fatal("removed likes/recent/create home cards should not appear")
+	}
 	if len(app.Query("id:tab-local")) != 0 {
 		t.Fatal("removed local tab should not appear")
 	}
@@ -101,6 +105,10 @@ func TestNativeFullMainFlow(t *testing.T) {
 	if len(app.Query("id:show-sources")) != 0 {
 		t.Fatal("removed source filter drawer should not appear in search")
 	}
+	app.Find("id:filter-all")
+	app.Find("id:filter-netease")
+	app.Find("id:filter-bilibili")
+	app.Find("id:filter-youtube")
 	runState(app, m, func() {
 		m.query = "晚潮来信"
 		m.searchRows = []nativeTrack{m.remoteTrack[id]}
@@ -144,9 +152,9 @@ func TestNativeFullMainFlow(t *testing.T) {
 	if m.p.playing || app.NowPlaying().Rate != 0 {
 		t.Fatal("media pause lost process playback state")
 	}
-	runState(app, m, func() { m.tab("home"); m.navTo("likes") })
-	app.Find("id:track-" + id)
-	runState(app, m, func() { m.tab("home"); m.navTo("recent") })
+	runState(app, m, func() { m.tab("home") })
+	app.Press("id:home-hero")
+	app.Find("id:page-likes")
 	app.Find("id:track-" + id)
 }
 func TestAllNativeRoutesAndThemes(t *testing.T) {
@@ -181,7 +189,7 @@ func TestAllNativeRoutesAndThemes(t *testing.T) {
 		t.Fatalf("launch preferences: %+v %v", saved, err)
 	}
 }
-func TestNativeAccountAndPlaylists(t *testing.T) {
+func TestNativeAccountAndHeroPlay(t *testing.T) {
 	app, m := nativeTestApp(t, 390, 844)
 	id := seedNeteaseTrack(t, app, m, "r:netease:2001", "晚潮来信")
 	runState(app, m, func() { m.navTo("login") })
@@ -195,23 +203,23 @@ func TestNativeAccountAndPlaylists(t *testing.T) {
 	app.Find("id:row-login")
 	runState(app, m, func() { m.navTo("daily") })
 	app.Find("id:row-login")
-	runState(app, m, func() { m.selected = id; m.navTo("add") })
-	app.Find("id:add-sheet")
-	app.Press("id:add-create")
-	app.Find("id:create-dialog")
-	app.Commit("id:playlist-name", "夜航")
-	app.Press("id:create-playlist")
-	if len(app.Query("id:create-dialog")) != 0 {
-		t.Fatal("create dialog stayed open after submit")
-	}
-	app.Find("text:已创建歌单《夜航》并加入当前歌曲")
-	f := m.prefs.Mixes[0]
-	if f.Name != "夜航" || !slices.Equal(f.Songs, []string{id}) {
-		t.Fatalf("wrong saved playlist %+v", f)
+	runState(app, m, func() {
+		m.favorite(id)
+		m.commitFavorite()
+		m.tab("home")
+	})
+	app.Press("id:home-hero")
+	app.Find("id:page-likes")
+	app.Find("id:track-" + id)
+	runState(app, m, func() { m.tab("home") })
+	app.Press("id:hero-play")
+	nativeView(t, app, "native-player")
+	if m.current != id || !m.p.playing {
+		t.Fatalf("hero-play did not start liked track: current=%q playing=%v", m.current, m.p.playing)
 	}
 	data, e := state.Read(m.path)
-	if e != nil || !bytes.Contains(data.Prefs, []byte("夜航")) {
-		t.Fatalf("playlist not durable: %v", e)
+	if e != nil || !bytes.Contains(data.Prefs, []byte(id)) {
+		t.Fatalf("liked track not durable: %v", e)
 	}
 }
 func TestNativeCacheClearConfirmDialog(t *testing.T) {

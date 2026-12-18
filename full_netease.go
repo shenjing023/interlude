@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +25,7 @@ const nativeNeteaseSessionKey = "netease-session-v1"
 type cachedNeteaseStream struct {
 	url     string
 	ext     string
+	headers map[string]string
 	trial   bool
 	expires time.Time
 }
@@ -296,6 +299,7 @@ func (a *nativeApp) logoutNetease() {
 	a.authURL = ""
 	a.qr = ""
 	a.handle = ""
+	a.clearPlayContext()
 	a.remoteMix = map[string]nativeCollection{}
 	a.remoteTrack = map[string]nativeTrack{}
 	a.remotePages = map[string][]string{}
@@ -390,11 +394,25 @@ func (a *nativeApp) saveAuthQR() {
 	})
 }
 
+func formatPlayCount(n int64) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n >= 100000000:
+		return fmt.Sprintf("%.1f亿", float64(n)/100000000)
+	case n >= 10000:
+		return fmt.Sprintf("%d万", n/10000)
+	default:
+		return strconv.FormatInt(n, 10)
+	}
+}
+
 func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 	if kind == "" || a.authBusy || a.ncm == nil {
 		return
 	}
-	if !a.ncmSession.Valid() || a.authStatus != "connected" {
+	requiresAuth := kind == "netease-my" || kind == "netease-daily"
+	if requiresAuth && (!a.ncmSession.Valid() || a.authStatus != "connected") {
 		a.fail("请先登录网易云音乐")
 		return
 	}
@@ -402,10 +420,12 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 	a.problem = ""
 	a.refresh()
 	sess, epoch := a.ncmSession, a.accountEpoch
+	loggedIn := sess.Valid() && a.authStatus == "connected"
 	go func() {
 		var (
 			playlists []netease.Playlist
 			tracks    []netease.Track
+			detail    netease.PlaylistDetail
 			err       error
 		)
 		switch kind {
@@ -416,7 +436,6 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 		case "netease-daily":
 			tracks, err = a.ncm.DailySongs(a.ctx, sess)
 		case "netease-playlist":
-			var detail netease.PlaylistDetail
 			detail, err = a.ncm.PlaylistTracks(a.ctx, sess, arg)
 			tracks = detail.Tracks
 		default:
@@ -441,6 +460,12 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 				existing.ID = id
 				existing.Name = p.Name
 				existing.Note = p.Subtitle
+				if p.CoverURL != "" {
+					existing.Cover = p.CoverURL
+				}
+				if badge := formatPlayCount(p.PlayCount); badge != "" {
+					existing.Badge = badge
+				}
 				a.remoteMix[id] = existing
 				ids = append(ids, id)
 			}
@@ -458,6 +483,19 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 			case "netease-playlist":
 				m := a.remoteMix["r:"+arg]
 				m.ID = "r:" + arg
+				if detail.Name != "" {
+					m.Name = detail.Name
+				}
+				if detail.CoverURL != "" {
+					m.Cover = detail.CoverURL
+				}
+				if detail.Truncated {
+					if !loggedIn {
+						m.Note = "未登录仅展示部分曲目，登录网易云可查看完整歌单"
+					} else {
+						m.Note = fmt.Sprintf("共 %d 首 · 已加载前 %d 首", detail.TrackCount, len(ids))
+					}
+				}
 				m.Songs = ids
 				a.remoteMix[m.ID] = m
 			}
@@ -479,7 +517,7 @@ func (a *nativeApp) addDirectNetEaseTrack(t netease.Track) nativeTrack {
 		Source:   "netease",
 		Note:     note,
 		Seconds:  t.Duration,
-		Playable: true,
+		Playable: !t.Unavailable,
 		VIP:      t.VIP,
 	}
 	a.remoteTrack[id] = v
@@ -583,12 +621,16 @@ func (a *nativeApp) playNeteaseTrack(id string, openPlayer bool, advanceDir int)
 }
 
 func (a *nativeApp) cacheNeteaseTrack(id, rawURL, ext string) {
+	a.cacheRemoteTrack(id, rawURL, ext, nil)
+}
+
+func (a *nativeApp) cacheRemoteTrack(id, rawURL, ext string, headers map[string]string) {
 	if a.cache == nil || id == "" || rawURL == "" {
 		return
 	}
 	keep := a.current
 	go func() {
-		if _, err := a.cache.Download(a.ctx, nil, id, rawURL, ext, keep); err != nil {
+		if _, err := a.cache.DownloadWithHeaders(a.ctx, nil, id, rawURL, ext, keep, headers); err != nil {
 			return
 		}
 		a.cx.Post(func() {

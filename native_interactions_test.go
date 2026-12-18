@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -49,7 +48,7 @@ func TestNativeCommandKeyboardAndReturnPath(t *testing.T) {
 	if m.p.playing {
 		t.Fatal("pause toggle failed")
 	}
-	runState(app, m, func() { m.queue = []string{id1, id2}; m.refresh() })
+	runState(app, m, func() { m.prefs.Likes = []string{id1, id2}; m.refresh() })
 	id := m.current
 	app.Key("ctrl+right")
 	if id == m.current || m.p.playing {
@@ -67,7 +66,6 @@ func TestNativeLikeOptimisticUndoAndRollback(t *testing.T) {
 	runState(app, m, func() {
 		m.remoteTrack[id] = nativeTrack{ID: id, Title: "晚潮来信", Source: "netease"}
 		m.current = id
-		m.queue = []string{id}
 		m.refresh()
 	})
 	app.Press("id:mini-open")
@@ -110,13 +108,20 @@ func TestNativeLikeOptimisticUndoAndRollback(t *testing.T) {
 	runState(app, m, func() { m.path = old })
 }
 
-func TestNativeQueueNextUndoAndRecentMerge(t *testing.T) {
+func TestNativeQueueMatchesLikesAndUnlikedNext(t *testing.T) {
+	if undoWindow != 2*time.Second {
+		t.Fatalf("expected 2s feedback/undo window, got %v", undoWindow)
+	}
 	app, m := nativeTestApp(t, 390, 844)
 	t0 := seedNeteaseTrack(t, app, m, "r:netease:601", "第一首")
 	t1 := seedNeteaseTrack(t, app, m, "r:netease:602", "第二首")
 	t2 := seedNeteaseTrack(t, app, m, "r:netease:603", "晚潮来信")
-	runState(app, m, func() { m.current = t0; m.queue = []string{t0, t1}; m.refresh() })
-	original := slices.Clone(m.queue)
+	runState(app, m, func() {
+		m.current = t0
+		m.prefs.Likes = []string{t0, t1}
+		m.refresh()
+	})
+	original := slices.Clone(m.queueIDs())
 	current := m.current
 	app.Press("id:mini-queue")
 	app.Find("id:queue-sheet")
@@ -125,12 +130,12 @@ func TestNativeQueueNextUndoAndRecentMerge(t *testing.T) {
 	}
 	id := original[1]
 	app.Press("id:drop-" + id)
-	if slices.Contains(m.queue, id) || m.current != current {
-		t.Fatal("wrong queue item removed")
+	if slices.Contains(m.queueIDs(), id) || slices.Contains(m.likeIDs(), id) || m.current != current {
+		t.Fatal("dropping from queue did not unlike item cleanly")
 	}
 	app.Press("id:undo")
-	if !slices.Equal(original, m.queue) {
-		t.Fatal("queue order was not restored")
+	if !slices.Equal(original, m.queueIDs()) {
+		t.Fatal("queue/likes order was not restored on undo")
 	}
 	app.Press("id:queue-backdrop")
 	runState(app, m, func() {
@@ -141,67 +146,24 @@ func TestNativeQueueNextUndoAndRecentMerge(t *testing.T) {
 	})
 	app.Press("id:more-" + t2)
 	app.Find("id:song-sheet")
-	app.Press("id:row-play-next")
-	if m.queue[1] != t2 || m.current != current || m.p.playing {
-		t.Fatal("play next interrupted current song")
+	if len(app.Query("id:row-play-next")) != 0 || len(app.Query("id:row-enqueue")) != 0 || len(app.Query("id:row-add")) != 0 {
+		t.Fatal("removed queue/playlist actions should not appear in song sheet")
 	}
-	app.Press("id:mini-queue")
+	app.Press("id:row-play")
+	app.Find("id:native-player")
+	if m.current != t2 || slices.Contains(m.likeIDs(), t2) {
+		t.Fatal("playing unliked track should not add it to likes")
+	}
+	app.Press("id:player-queue")
 	app.Find("id:queue-sheet")
-	app.Find("text:下一首 · 晚潮来信")
+	app.Find("text:下一首 · 第一首")
 	app.Key("escape")
 	if len(app.Query("id:queue-sheet")) != 0 {
 		t.Fatal("escape did not close queue sheet")
 	}
-	app.Press("id:undo")
-	if !slices.Equal(original, m.queue) {
-		t.Fatal("queued next survived undo")
-	}
-	runState(app, m, func() { m.record(current); m.record(id); m.tab("home"); m.navTo("recent") })
-	app.Press("id:clear-history")
-	app.Find("id:recent-confirm-dialog")
-	app.Press("id:recent-confirm")
-	app.Find("id:empty-state")
-	runState(app, m, func() { m.record(t2); m.refresh() })
-	app.Press("id:undo")
-	if !slices.Equal(m.prefs.Recent, []string{t2, id, current}) {
-		t.Fatalf("undo clobbered fresh history: %v", m.prefs.Recent)
-	}
-}
-
-func TestNativePlaylistUndoAndStorageFailure(t *testing.T) {
-	app, m := nativeTestApp(t, 390, 844)
-	id := seedNeteaseTrack(t, app, m, "r:netease:701", "晚潮来信")
-	runState(app, m, func() {
-		m.submit("create", "旅行", "")
-		m.selected = id
-		m.navTo("add")
-	})
-	app.Press("id:row-user:1")
-	if !slices.Equal(m.prefs.Mixes[0].Songs, []string{id}) {
-		t.Fatal("could not add to playlist")
-	}
-	app.Press("id:row-user:1")
-	if len(m.prefs.Mixes[0].Songs) != 1 || !strings.Contains(m.notice, "已在") {
-		t.Fatal("duplicate song or no feedback")
-	}
-	app.Press("id:undo")
-	if len(m.prefs.Mixes[0].Songs) != 0 {
-		t.Fatal("playlist undo failed")
-	}
-	old := m.path
-	runState(app, m, func() { m.path = filepath.Join(os.DevNull, "not-writable") })
-	app.Press("id:row-user:1")
-	if len(m.prefs.Mixes[0].Songs) != 0 || !strings.Contains(m.notice, "无法写入") {
-		t.Fatal("playlist falsely reported success")
-	}
-	runState(app, m, func() {
-		m.path = old
-		m.prefs.Recent = []string{strings.Repeat("x", state.MaxPrefs)}
-		m.clearHistory()
-		m.undo()
-	})
-	if len(m.prefs.Recent) > 0 || !m.screen.GetUntracked().CanUndo {
-		t.Fatal("oversize preference payload accepted or no retry")
+	app.Key("ctrl+right")
+	if m.current != t0 {
+		t.Fatalf("next from unliked track should advance into likes[0], got %q", m.current)
 	}
 }
 
@@ -216,6 +178,7 @@ func TestNativeSettingsAndCleanTabs(t *testing.T) {
 	app.Press("id:tab-settings")
 	app.Find("id:row-login")
 	app.Find("id:row-cache")
+	app.Find("id:settings-version")
 	if len(app.Query("id:row-connection")) != 0 || len(app.Query("id:row-plugins")) != 0 {
 		t.Fatal("removed gateway settings should not appear")
 	}
@@ -250,5 +213,50 @@ func TestNativeUndoMetadataWithoutNetworkCache(t *testing.T) {
 	data, e := state.Read(m.path)
 	if e != nil || !bytes.Contains(data.Prefs, []byte(item.Title)) {
 		t.Fatal("restored metadata was not persisted")
+	}
+}
+
+func TestNativePlaylistContextQueueAndSkipUnavailable(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+	t1 := seedNeteaseTrack(t, app, m, "r:netease:801", "歌单第一首")
+	tGray := seedNeteaseTrack(t, app, m, "r:netease:802", "无版权灰歌")
+	t3 := seedNeteaseTrack(t, app, m, "r:netease:803", "歌单第三首")
+	tLike := seedNeteaseTrack(t, app, m, "r:netease:804", "我喜欢的歌")
+	runState(app, m, func() {
+		g := m.remoteTrack[tGray]
+		g.Playable = false
+		m.remoteTrack[tGray] = g
+		m.prefs.Likes = []string{tLike}
+		m.remoteMix["r:9001"] = nativeCollection{
+			ID:    "r:9001",
+			Name:  "深夜歌单",
+			Songs: []string{t1, tGray, t3},
+		}
+		m.list("r:9001")
+	})
+	app.Press("id:track-" + t1)
+	app.Find("id:native-player")
+	if m.current != t1 || m.queueTitle() != "深夜歌单" || m.queueIsLikes() {
+		t.Fatalf("expected implicit playlist context, got current=%q title=%q likes=%v", m.current, m.queueTitle(), m.queueIsLikes())
+	}
+	app.Press("id:player-queue")
+	app.Find("id:queue-sheet")
+	app.Find("text:深夜歌单")
+	app.Find("text:下一首 · 歌单第三首")
+	if len(app.Query("id:drop-"+t3)) != 0 {
+		t.Fatal("playlist context queue should be read-only without drop button")
+	}
+	app.Key("escape")
+	app.Key("ctrl+right")
+	if m.current != t3 {
+		t.Fatalf("next should skip unavailable grey track and play t3, got %q", m.current)
+	}
+	if slices.Contains(m.likeIDs(), t1) || slices.Contains(m.likeIDs(), t3) {
+		t.Fatal("playing from playlist context should not pollute likes")
+	}
+	runState(app, m, func() { m.tab("home"); m.navTo("likes") })
+	app.Press("id:track-" + tLike)
+	if !m.queueIsLikes() || m.queueTitle() != "我喜欢的音乐" {
+		t.Fatalf("playing from likes should restore likes queue, got title=%q likes=%v", m.queueTitle(), m.queueIsLikes())
 	}
 }
