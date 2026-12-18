@@ -4,8 +4,9 @@ go 1.27.5
 
 require (
 	github.com/Eyevinn/mp4ff v0.56.0
-	github.com/nsgo-dev/nsgo v0.6.1-nightly.20261215.0.20261216011704-1c9ca1f5b325
-	github.com/nsgo-dev/nsgo-tsx v0.1.0
+	github.com/evanw/esbuild v0.28.2
+	github.com/nsgo-dev/nsgo v0.6.1-nightly.20261216
+	github.com/nsgo-dev/nsgo-tsx v0.1.1-0.20261216025437-e93ac992d062
 	golang.org/x/time v0.16.0
 	rsc.io/qr v0.2.0
 )
@@ -19,7 +20,6 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
-	github.com/evanw/esbuild v0.28.2 // indirect
 	github.com/gdamore/encoding v1.0.1 // indirect
 	github.com/gdamore/tcell/v3 v3.6.0 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
