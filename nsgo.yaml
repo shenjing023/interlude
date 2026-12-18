@@ -1,7 +1,7 @@
 name: 间奏
 id: com.shenjing023.interlude.native
-version: 0.8.3
-build_number: 13
+version: 0.8.4
+build_number: 23
 icon:
   png: assets/Icon.png
 launch_screen:
@@ -12,6 +12,8 @@ mobile:
   exclude_resources:
     # The approved serif font is bundled by the compiled TSX import.
     - fonts/sun-ink.woff
+    # Built-in sample MP3 tracks are excluded from the app package.
+    - audio/
 dev:
   target: android
 build:
