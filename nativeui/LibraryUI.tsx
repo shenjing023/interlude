@@ -63,6 +63,23 @@ export function Row(p:{data:nativeRow;index:number;accent:string;onPress?:()=>vo
    {!d().on&&<Icon glyph="right" size={15} tint="#5E646D"/>}
  </View>;
 }
+export function PlaylistCard(p:{data:nativeRow;accent:string}){
+ const d=()=>p.data;
+ return <View testID={"row-"+(d().id||"")} role="button" accessible={true} focusable={true}
+  accessibilityLabel={[d().label,d().badge?"播放 "+d().badge:"",d().note].filter(Boolean).join("，")}
+  onPress={()=>action(d().action||"list",d().id||"")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent,borderRadius:12}}
+  style={{flex:1,gap:7}}>
+  <View style={{width:"100%",aspectRatio:1,borderRadius:12,overflow:"hidden",backgroundColor:card,borderWidth:1,borderColor:edge,alignItems:"center",justifyContent:"center"}}>
+   {d().cover?<Image src={d().cover} fadeDuration={180} style={{position:"absolute",top:0,left:0,right:0,bottom:0,objectFit:"cover"}}/>:
+    <Icon glyph="album" size={26} tint="#5E646D"/>}
+   {!!d().badge&&<View style={{position:"absolute",top:6,left:6,flexDirection:"row",alignItems:"center",gap:3,paddingHorizontal:5.5,paddingVertical:2,borderRadius:7,backgroundColor:"rgba(11,13,15,0.56)"}}>
+    <Icon glyph="headphone" size={11} tint="#F2F0E8"/>
+    <Text style={{color:"#F2F0E8",fontSize:10.5,fontWeight:"600",numberOfLines:1}}>{d().badge}</Text>
+   </View>}
+  </View>
+  <Text style={{color:paper,fontSize:12.5,lineHeight:17,fontWeight:"500",numberOfLines:2}}>{d().label}</Text>
+ </View>;
+}
 export function PlaylistGrid(p:{items:nativeRow[];accent:string}){
  const groups=()=>{
   const out:nativeRow[][]=[];
@@ -71,20 +88,7 @@ export function PlaylistGrid(p:{items:nativeRow[];accent:string}){
  };
  return <View testID="playlist-grid" style={{gap:16}}>
   {groups().map((grp)=><View style={{flexDirection:"row",gap:10,alignItems:"flex-start"}}>
-   {grp.map((d)=><View testID={"row-"+(d.id||"")} role="button" accessible={true} focusable={true}
-    accessibilityLabel={[d.label,d.badge?"播放 "+d.badge:"",d.note].filter(Boolean).join("，")}
-    onPress={()=>action(d.action||"list",d.id||"")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent,borderRadius:12}}
-    style={{flex:1,gap:7}}>
-    <View style={{width:"100%",aspectRatio:1,borderRadius:12,overflow:"hidden",backgroundColor:card,borderWidth:1,borderColor:edge,alignItems:"center",justifyContent:"center"}}>
-     {d.cover?<Image src={d.cover} fadeDuration={180} style={{position:"absolute",top:0,left:0,right:0,bottom:0,objectFit:"cover"}}/>:
-      <Icon glyph="album" size={26} tint="#5E646D"/>}
-     {!!d.badge&&<View style={{position:"absolute",top:6,left:6,flexDirection:"row",alignItems:"center",gap:3,paddingHorizontal:5.5,paddingVertical:2,borderRadius:7,backgroundColor:"rgba(11,13,15,0.56)"}}>
-      <Icon glyph="headphone" size={11} tint="#F2F0E8"/>
-      <Text style={{color:"#F2F0E8",fontSize:10.5,fontWeight:"600",numberOfLines:1}}>{d.badge}</Text>
-     </View>}
-    </View>
-    <Text style={{color:paper,fontSize:12.5,lineHeight:17,fontWeight:"500",numberOfLines:2}}>{d.label}</Text>
-   </View>)}
+   {grp.map((d)=><PlaylistCard data={d} accent={p.accent}/>)}
    {grp.length<3&&<View style={{flex:1}}/>}
    {grp.length<2&&<View style={{flex:1}}/>}
   </View>)}

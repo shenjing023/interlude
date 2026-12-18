@@ -1,4 +1,4 @@
-import { Canvas, Scroll, Text, View, safeAreaInsets } from "nsgo";
+import { Canvas, Scroll, Text, View, computed, safeAreaInsets } from "nsgo";
 import type { YNode } from "nsgo";
 import { fill } from "../tokens";
 
@@ -12,6 +12,12 @@ function LyricRow(p: {
   onMeasure: (i: number, y: number, h: number) => void;
   onTap: (i: number, time: number, isActive: boolean) => void;
 }) {
+  // Isolate reactive updates to 3 visual tiers so only <=4 rows re-render on each lyric transition.
+  const tier = computed(() => {
+    const d = Math.abs(p.index - p.activeIdx());
+    return d === 0 ? 0 : d === 1 ? 1 : 2;
+  });
+
   return (
     <View
       testID={"lyric-" + p.index}
@@ -24,12 +30,12 @@ function LyricRow(p: {
         const h = bounds?.size?.height ?? 44;
         p.onMeasure(p.index, y, h);
       }}
-      onPress={() => p.onTap(p.index, p.time, p.activeIdx() === p.index)}
+      onPress={() => p.onTap(p.index, p.time, tier() === 0)}
       pressedStyle={{ opacity: 0.7 }}
       style={{
         alignSelf: "center",
         paddingHorizontal: 12,
-        paddingVertical: p.activeIdx() === p.index ? 6 : 4,
+        paddingVertical: tier() === 0 ? 6 : 4,
         alignItems: "center",
         justifyContent: "center",
       }}
@@ -37,15 +43,10 @@ function LyricRow(p: {
       <Text
         style={{
           textAlign: "center",
-          color:
-            p.activeIdx() === p.index
-              ? "#F6F4EC"
-              : Math.abs(p.index - p.activeIdx()) === 1
-                ? "rgba(232,230,223,0.48)"
-                : "rgba(232,230,223,0.22)",
-          fontSize: p.activeIdx() === p.index ? 22 : Math.abs(p.index - p.activeIdx()) === 1 ? 16 : 15,
-          fontWeight: p.activeIdx() === p.index ? "700" : "500",
-          lineHeight: p.activeIdx() === p.index ? 32 : 24,
+          color: tier() === 0 ? "#F6F4EC" : tier() === 1 ? "rgba(232,230,223,0.48)" : "rgba(232,230,223,0.22)",
+          fontSize: tier() === 0 ? 22 : tier() === 1 ? 16 : 15,
+          fontWeight: tier() === 0 ? "700" : "500",
+          lineHeight: tier() === 0 ? 32 : 24,
         }}
       >
         {p.text}

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -119,13 +121,23 @@ type Client struct {
 }
 
 // NewClient creates a direct NetEase client with sensible timeouts.
+var defaultPooledHTTP = &http.Client{
+	Timeout: 15 * time.Second,
+	Transport: &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 12,
+		IdleConnTimeout:     90 * time.Second,
+	},
+}
+
 func NewClient() *Client {
 	return &Client{
 		BaseURL:      defaultBaseURL,
 		InterfaceURL: defaultInterfaceURL,
-		HTTP: &http.Client{
-			Timeout: 15 * time.Second,
-		},
+		HTTP:         defaultPooledHTTP,
 	}
 }
 
@@ -133,7 +145,7 @@ func (c *Client) httpClient() *http.Client {
 	if c != nil && c.HTTP != nil {
 		return c.HTTP
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return defaultPooledHTTP
 }
 
 func (c *Client) baseURL() string {
@@ -605,15 +617,31 @@ func (c *Client) PlaylistTracks(ctx context.Context, sess Session, playlistID st
 				missing = append(missing, item.ID)
 			}
 		}
-		for i := 0; i < len(missing); i += songDetailBatchSize {
-			end := min(i+songDetailBatchSize, len(missing))
-			extra, err := c.SongDetails(ctx, sess, missing[i:end])
-			if err != nil {
-				break
+		if len(missing) > 0 {
+			var (
+				mu  sync.Mutex
+				wg  sync.WaitGroup
+				sem = make(chan struct{}, 4)
+			)
+			for i := 0; i < len(missing); i += songDetailBatchSize {
+				batch := missing[i:min(i+songDetailBatchSize, len(missing))]
+				wg.Add(1)
+				sem <- struct{}{}
+				go func(ids []int64) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					extra, err := c.SongDetails(ctx, sess, ids)
+					if err != nil {
+						return
+					}
+					mu.Lock()
+					for _, t := range extra {
+						have[t.ID] = t
+					}
+					mu.Unlock()
+				}(batch)
 			}
-			for _, t := range extra {
-				have[t.ID] = t
-			}
+			wg.Wait()
 		}
 
 		ordered := make([]Track, 0, limit)

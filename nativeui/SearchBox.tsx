@@ -1,4 +1,4 @@
-import { Scroll, View, Text, signal, computed, effect } from "nsgo";
+import { List, Scroll, View, Text, signal, computed, effect } from "nsgo";
 import { Input } from "nsgo/base";
 import type { YNode } from "nsgo";
 import { action, nav, submit } from "interlude/full";
@@ -47,51 +47,72 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
    action("search-filter",key);
  }
  const clear=()=>{text.set("");input?.focus();};
+ const showResults=()=>same()&&screen().route!=="search"&&entries().length>0;
  return <View style={{flex:1}}>
   {/* Upper scrollable viewing & results area */}
-  <Scroll testID="page-scroll" style={{flex:1}} contentStyle={{paddingHorizontal:20,paddingTop:14,paddingBottom:16,gap:12}}>
-   <View style={{paddingBottom:4}}>
-    <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:30,letterSpacing:.4}}>搜索</Text>
-   </View>
-
-   {(!same()||screen().route==="search")&&<View style={{gap:12,paddingTop:8}}>
-    {!!screen().problem&&!text().trim()&&<Note kind="error" text={screen().problem}/>}
-
-    {history().length>0&&<View style={{gap:8}}>
-     <View style={{...row,paddingTop:6}}>
-      <Text style={{fontSize:13,fontWeight:"700",color:"#C7C9CE",letterSpacing:1}}>最近搜索</Text>
-      <Btn id="clear-search-history" label="清空" flat={true} shade={ash} run={()=>action("clear-search-history","")}/>
+  {showResults()?(
+   <List
+    testID="page-scroll"
+    each={entries()}
+    keyExtractor={(t,i)=>t.id||String(i)}
+    estimatedItemSize={65}
+    style={{flex:1}}
+    contentStyle={{paddingHorizontal:20,paddingTop:14,paddingBottom:16}}
+    header={()=><View style={{gap:10,paddingBottom:4}}>
+     <View style={{paddingBottom:4}}>
+      <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:30,letterSpacing:.4}}>搜索</Text>
      </View>
+     {!!screen().problem&&<Note text={screen().problem} kind="error"/>}
+     {!!screen().notice&&<Note text={screen().notice}/>}
+     {screen().busy&&<Note text="正在加载其余音源…" />}
+     <Caption label="音频" end={entries().length+" 首"}/>
+    </View>}
+   >
+    {(t,i)=><Track data={t()} index={i()} current={t().id===screen().current} accent={p.accent}/>}
+   </List>
+  ):(
+   <Scroll testID="page-scroll" style={{flex:1}} contentStyle={{paddingHorizontal:20,paddingTop:14,paddingBottom:16,gap:12}}>
+    <View style={{paddingBottom:4}}>
+     <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:30,letterSpacing:.4}}>搜索</Text>
+    </View>
+
+    {(!same()||screen().route==="search")&&<View style={{gap:12,paddingTop:8}}>
+     {!!screen().problem&&!text().trim()&&<Note kind="error" text={screen().problem}/>}
+
+     {history().length>0&&<View style={{gap:8}}>
+      <View style={{...row,paddingTop:6}}>
+       <Text style={{fontSize:13,fontWeight:"700",color:"#C7C9CE",letterSpacing:1}}>最近搜索</Text>
+       <Btn id="clear-search-history" label="清空" flat={true} shade={ash} run={()=>action("clear-search-history","")}/>
+      </View>
+      <View style={{...row,gap:8,justifyContent:"flex-start",flexWrap:"wrap"}}>
+       {history().map((q,i)=><Btn id={"history-"+i} label={q} run={()=>{text.set(q);input?.blur();submit("search",q,activeFilter());}}/>)}
+      </View>
+     </View>}
+
+     <Caption label="快速前往"/>
      <View style={{...row,gap:8,justifyContent:"flex-start",flexWrap:"wrap"}}>
-      {history().map((q,i)=><Btn id={"history-"+i} label={q} run={()=>{text.set(q);input?.blur();submit("search",q,activeFilter());}}/>)}
+      <Btn label="我喜欢的音乐" run={()=>nav("likes")}/>
      </View>
     </View>}
 
-    <Caption label="快速前往"/>
-    <View style={{...row,gap:8,justifyContent:"flex-start",flexWrap:"wrap"}}>
-     <Btn label="我喜欢的音乐" run={()=>nav("likes")}/>
-    </View>
-   </View>}
-
-   {same()&&screen().route!=="search"&&<View style={{gap:10}}>
-     {!!screen().problem&&<Note text={screen().problem} kind="error"/>}
-     {!!screen().notice&&<Note text={screen().notice}/>}
-     {screen().busy&&<Note text={entries().length?"正在加载其余音源…":"正在查找音频…"} />}
-     {!!screen().problem&&!screen().busy&&<View style={{...row,justifyContent:"flex-start",flexWrap:"wrap",gap:8}}>
-       {activeFilter()==="netease"&&screen().auth!=="connected"&&<Btn id="connect-search" label="登录网易云" run={()=>nav("login")}/>}
-       <Btn id="retry-search" label="重新搜索" run={()=>action("retry-search","")}/>
-     </View>}
-     {!entries().length&&!screen().problem&&!screen().busy&&!screen().notice&&<View style={{gap:12,paddingVertical:16}}>
-       <Text style={{fontSize:19,color:paper,fontWeight:"600",numberOfLines:2}}>{"没找到「"+screen().query+"」"}</Text>
-       <Text style={{color:ash,fontSize:13.5,lineHeight:21}}>可以切换来源，或试试歌手名、少输入几个字。</Text>
-       <View style={{...row,justifyContent:"flex-start",gap:8,flexWrap:"wrap",paddingTop:4}}>
-        <Btn id="edit-search" label="修改关键词" run={()=>input?.focus()}/>
-       </View>
-     </View>}
-     {!!entries().length&&<Caption label="音频" end={entries().length+" 首"}/>}
-     <View>{entries().map((t,i)=><Track data={t} index={i} current={t.id===screen().current} accent={p.accent}/>)}</View>
-   </View>}
-  </Scroll>
+    {same()&&screen().route!=="search"&&<View style={{gap:10}}>
+      {!!screen().problem&&<Note text={screen().problem} kind="error"/>}
+      {!!screen().notice&&<Note text={screen().notice}/>}
+      {screen().busy&&<Note text="正在查找音频…" />}
+      {!!screen().problem&&!screen().busy&&<View style={{...row,justifyContent:"flex-start",flexWrap:"wrap",gap:8}}>
+        {activeFilter()==="netease"&&screen().auth!=="connected"&&<Btn id="connect-search" label="登录网易云" run={()=>nav("login")}/>}
+        <Btn id="retry-search" label="重新搜索" run={()=>action("retry-search","")}/>
+      </View>}
+      {!entries().length&&!screen().problem&&!screen().busy&&!screen().notice&&<View style={{gap:12,paddingVertical:16}}>
+        <Text style={{fontSize:19,color:paper,fontWeight:"600",numberOfLines:2}}>{"没找到「"+screen().query+"」"}</Text>
+        <Text style={{color:ash,fontSize:13.5,lineHeight:21}}>可以切换来源，或试试歌手名、少输入几个字。</Text>
+        <View style={{...row,justifyContent:"flex-start",gap:8,flexWrap:"wrap",paddingTop:4}}>
+         <Btn id="edit-search" label="修改关键词" run={()=>input?.focus()}/>
+        </View>
+      </View>}
+    </View>}
+   </Scroll>
+  )}
 
   {/* Bottom-anchored one-handed search dock with thumb-reachable source pills */}
   <View style={{paddingHorizontal:16,paddingTop:8,paddingBottom:8,gap:8,backgroundColor:dark,borderTopWidth:1,borderTopColor:"rgba(255,255,255,0.06)"}}>

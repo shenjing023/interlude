@@ -7,6 +7,14 @@ import { ash, colors, row } from "../tokens";
 export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
   const v = computed(() => readPlayback());
   const fraction = computed(() => (v().duration > 0 ? Math.min(1, Math.max(0, v().position / v().duration)) : 0));
+  const cover = computed(() => v().track.cover || "");
+  const playing = computed(() => !!v().playing);
+  const title = computed(() => v().track.title || "暂无曲目");
+  const subtitle = computed(() =>
+    v().problem
+      ? "播放失败 · 点开重试"
+      : [v().playing ? "播放中" : "已暂停", v().track.artist].filter(Boolean).join(" · ")
+  );
   const left = () => !!p.s.leftHand;
 
   return (
@@ -32,7 +40,7 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
         role="button"
         accessible={true}
         focusable={true}
-        accessibilityLabel={"打开播放器：" + v().track.title}
+        accessibilityLabel={"打开播放器：" + title()}
         onPress={() => nav("player")}
         style={{
           ...row,
@@ -58,25 +66,21 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
             alignItems: "center",
           }}
         >
-          {v().track.cover ? (
+          {cover() ? (
             <Image
-              src={v().track.cover}
+              src={cover()}
               fadeDuration={180}
               style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, objectFit: "cover" }}
             />
           ) : (
-            <Icon glyph={v().playing ? "sound" : "album"} tint={p.accent} size={20} />
+            <Icon glyph={playing() ? "sound" : "album"} tint={p.accent} size={20} />
           )}
         </View>
         <View style={{ flex: 1, gap: 3 }}>
           <Text style={{ color: colors.paperBright, fontSize: 14.5, fontWeight: "600", numberOfLines: 1 }}>
-            {v().track.title || "暂无曲目"}
+            {title()}
           </Text>
-          <Text style={{ color: ash, fontSize: 11.5, numberOfLines: 1 }}>
-            {v().problem
-              ? "播放失败 · 点开重试"
-              : [v().playing ? "播放中" : "已暂停", v().track.artist].filter(Boolean).join(" · ")}
-          </Text>
+          <Text style={{ color: ash, fontSize: 11.5, numberOfLines: 1 }}>{subtitle()}</Text>
         </View>
       </View>
 
@@ -85,7 +89,7 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
         role="button"
         accessible={true}
         focusable={true}
-        accessibilityLabel={v().playing ? "暂停" : "播放"}
+        accessibilityLabel={playing() ? "暂停" : "播放"}
         onPress={toggle}
         style={{
           width: 42,
@@ -98,7 +102,7 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
         pressedStyle={{ opacity: 0.7 }}
         focusVisibleStyle={{ borderWidth: 1, borderColor: p.accent }}
       >
-        <Icon glyph="power" tint={colors.paperBright} size={18} fold={v().playing ? 1 : 0} />
+        <Icon glyph="power" tint={colors.paperBright} size={18} fold={playing() ? 1 : 0} />
       </View>
 
       <View

@@ -72,7 +72,7 @@ func (a *nativeApp) displayTrack(t nativeTrack) nativeTrack {
 		t.Liked = p.liked
 	}
 	if a.cache != nil && t.ID != "" {
-		_, t.Cached = a.cache.Path(t.ID)
+		t.Cached = a.cache.Has(t.ID)
 	}
 	return t
 }
@@ -167,6 +167,7 @@ func (a *nativeApp) storeFavorite(id string, liked bool, undoSnapshot nativeTrac
 		a.prefs.Likes, a.prefs.Saved = before, saved
 		return false
 	}
+	a.rebuildPrefIndex()
 	return true
 }
 func without(items []string, id string) []string {

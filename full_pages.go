@@ -245,7 +245,7 @@ func (a *nativeApp) action(kind, id string) {
 	case "clear-search-history":
 		a.clearSearchHistory()
 	case "retry-search":
-		a.search(a.query, a.filter, false)
+		a.search(a.query, a.filter, true)
 	case "retry-play":
 		a.playErr = ""
 		a.retriedTrackID = ""
@@ -263,7 +263,7 @@ func (a *nativeApp) action(kind, id string) {
 	case "nav-account":
 		if slices.Contains([]string{"cloud", "recommend", "daily"}, id) {
 			a.navTo(id)
-			a.reloadAccount(id)
+			a.reloadAccount(id, false)
 		}
 	case "list":
 		a.list(id)
@@ -341,7 +341,7 @@ func (a *nativeApp) action(kind, id string) {
 			a.favorite(id)
 		}
 	case "account-reload":
-		a.reloadAccount(id)
+		a.reloadAccount(id, true)
 	case "clear-cache":
 		if a.cache != nil {
 			if count, _ := a.cache.Stats(); count > 0 {

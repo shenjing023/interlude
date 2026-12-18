@@ -1,4 +1,4 @@
-import { Canvas, Text, View, safeAreaInsets } from "nsgo";
+import { Canvas, Text, View, computed, safeAreaInsets } from "nsgo";
 import type { GestureResponderEvent, KeyEvent } from "nsgo";
 import { action, seek } from "interlude/full";
 import type { nativePlayback } from "interlude/full";
@@ -43,7 +43,6 @@ export function PlayerControls(p: {
   family: string;
   leftHand?: boolean;
   width: () => number;
-  slider: () => number;
   onSliderWidth: (w: number) => void;
   preview: () => number | null;
   elapsed: () => number;
@@ -61,6 +60,13 @@ export function PlayerControls(p: {
   onTogglePlay: () => void;
 }) {
   const insets = safeAreaInsets();
+  const title = computed(() => p.v().track.title || "暂无曲目");
+  const artist = computed(() => p.v().track.artist || "未知歌手");
+  const vip = computed(() => !!p.v().track.vip);
+  const note = computed(() => p.v().track.note || "");
+  const liked = computed(() => !!p.v().track.liked);
+  const duration = computed(() => p.v().duration);
+  const playMode = computed(() => p.v().playMode || "");
 
   return (
     <View style={{ position: "absolute", left: 22, right: 22, bottom: Math.max(24, insets().bottom + 14), gap: 18 }}>
@@ -78,13 +84,13 @@ export function PlayerControls(p: {
               fontSize: Math.min(30, Math.max(24, p.width() * 0.072)),
             }}
           >
-            {p.v().track.title || "暂无曲目"}
+            {title()}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Text testID="player-source-label" style={{ color: "#9AA0A8", fontSize: 13.5, numberOfLines: 1 }}>
-              {p.v().track.artist || "未知歌手"}
+              {artist()}
             </Text>
-            {!!p.v().track.vip && (
+            {vip() && (
               <View
                 style={{
                   paddingHorizontal: 6.5,
@@ -100,7 +106,7 @@ export function PlayerControls(p: {
                 </Text>
               </View>
             )}
-            {!!p.v().track.note && (
+            {!!note() && (
               <View
                 style={{
                   paddingHorizontal: 8,
@@ -112,7 +118,7 @@ export function PlayerControls(p: {
                 }}
               >
                 <Text style={{ color: p.tone().hex, fontSize: 10.5, fontFamily: "monospace", letterSpacing: 0.4, numberOfLines: 1 }}>
-                  {p.v().track.note}
+                  {note()}
                 </Text>
               </View>
             )}
@@ -124,8 +130,8 @@ export function PlayerControls(p: {
           role="button"
           accessible={true}
           focusable={true}
-          accessibilityLabel={p.v().track.liked ? "取消喜欢" : "喜欢此曲"}
-          accessibilityState={{ pressed: !!p.v().track.liked }}
+          accessibilityLabel={liked() ? "取消喜欢" : "喜欢此曲"}
+          accessibilityState={{ pressed: liked() }}
           onPress={() => action("now-like", "")}
           pressedStyle={{ opacity: 0.65 }}
           focusVisibleStyle={{ borderWidth: 1, borderColor: p.tone().hex }}
@@ -133,14 +139,14 @@ export function PlayerControls(p: {
             width: 44,
             height: 44,
             borderRadius: 22,
-            backgroundColor: p.v().track.liked ? colors.accentTint : "rgba(255,255,255,0.05)",
+            backgroundColor: liked() ? colors.accentTint : "rgba(255,255,255,0.05)",
             borderWidth: 1,
-            borderColor: p.v().track.liked ? colors.accentBorder : colors.edge,
+            borderColor: liked() ? colors.accentBorder : colors.edge,
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <Icon glyph="heart" size={20} tint={p.v().track.liked ? p.tone().hex : "#C6C8CE"} filled={!!p.v().track.liked} />
+          <Icon glyph="heart" size={20} tint={liked() ? p.tone().hex : "#C6C8CE"} filled={liked()} />
         </View>
       </View>
 
@@ -152,7 +158,7 @@ export function PlayerControls(p: {
           focusable={true}
           accessible={true}
           accessibilityLabel="播放进度"
-          accessibilityValue={{ min: 0, max: Math.round(p.v().duration), now: Math.round(p.elapsed()), text: formatTime(p.elapsed()) }}
+          accessibilityValue={{ min: 0, max: Math.round(duration()), now: Math.round(p.elapsed()), text: formatTime(p.elapsed()) }}
           accessibilityActions={[
             { name: "increment", label: "快进 5 秒" },
             { name: "decrement", label: "后退 5 秒" },
@@ -217,33 +223,13 @@ export function PlayerControls(p: {
               c.fill();
             }}
           />
-          {p.preview() !== null && (
-            <View
-              style={{
-                position: "absolute",
-                left: Math.max(0, Math.min(p.slider() - 52, p.fraction() * p.slider() - 26)),
-                top: -18,
-                pointerEvents: "none",
-                width: 52,
-                height: 24,
-                borderRadius: 7,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: colors.paperBright,
-              }}
-            >
-              <Text style={{ color: colors.bg, fontSize: 10.5, fontWeight: "700", fontFamily: "monospace" }}>
-                {formatTime(p.elapsed())}
-              </Text>
-            </View>
-          )}
         </View>
         <View style={row}>
           <Text testID="player-elapsed" style={{ color: "#9EA4AC", fontSize: 11, fontFamily: "monospace" }}>
             {formatTime(p.elapsed())}
           </Text>
           <Text testID="player-duration" style={{ color: "#686E78", fontSize: 11, fontFamily: "monospace" }}>
-            {formatTime(p.v().duration)}
+            {formatTime(duration())}
           </Text>
         </View>
       </View>
@@ -252,9 +238,9 @@ export function PlayerControls(p: {
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 4 }}>
         <DeckIconBtn
           id="mode"
-          glyph={p.v().playMode === "single" ? "repeat-one" : p.v().playMode === "shuffle" ? "shuffle" : "repeat"}
-          label={p.v().playMode === "single" ? "单曲循环" : p.v().playMode === "shuffle" ? "随机播放" : "循环播放"}
-          tint={p.v().playMode === "single" || p.v().playMode === "shuffle" ? p.tone().hex : "#A8AEB6"}
+          glyph={playMode() === "single" ? "repeat-one" : playMode() === "shuffle" ? "shuffle" : "repeat"}
+          label={playMode() === "single" ? "单曲循环" : playMode() === "shuffle" ? "随机播放" : "循环播放"}
+          tint={playMode() === "single" || playMode() === "shuffle" ? p.tone().hex : "#A8AEB6"}
           size={21}
           action={() => action("play-mode", "")}
         />
@@ -278,7 +264,7 @@ export function PlayerControls(p: {
           role="button"
           accessible={true}
           focusable={true}
-          accessibilityLabel={p.v().playing ? "暂停" : "播放"}
+          accessibilityLabel={p.playing() ? "暂停" : "播放"}
           onPress={p.onTogglePlay}
           pressedStyle={{ opacity: 0.78 }}
           focusVisibleStyle={{ borderWidth: 2, borderColor: p.tone().hex }}

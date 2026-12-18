@@ -1,4 +1,4 @@
-import { Animated, Scroll, Text, View, cleanup, computed, effect, mount, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
+import { Animated, List, Scroll, Text, View, cleanup, computed, effect, mount, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
 import type { YNode } from "nsgo";
 import { action, keyboardHeight, nav, readScreen, tab } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
@@ -6,7 +6,7 @@ import inkFamily from "../resources/fonts/sun-ink.woff";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
 import { NativePlayer } from "./NativePlayer";
-import { Btn, Caption, Home, Note, PlaylistGrid, Row, Track } from "./LibraryUI";
+import { Btn, Caption, Home, Note, PlaylistCard, PlaylistGrid, Row, Track } from "./LibraryUI";
 import { SearchBox } from "./SearchBox";
 import { MiniPlayer } from "./components/MiniPlayer";
 import { ConfirmDialog, SheetOverlay } from "./components/Sheets";
@@ -167,6 +167,19 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
   const meta = () => sections[r()] || sections.home;
   const pullable = computed(() => ["daily", "recommend", "cloud"].includes(r()));
   const refreshing = computed(() => pullable() && !!s().busy && s().sheet !== "login");
+  const records = () => s().tracks || [];
+  const entries = () => s().rows || [];
+  const gridPage = computed(() => r() === "recommend" || r() === "cloud");
+  const listEntries = () => (gridPage() ? entries().filter((d) => d.action === "list") : []);
+  const gridRows = () => {
+    const items = listEntries();
+    const out: (typeof items)[] = [];
+    for (let i = 0; i < items.length; i += 3) out.push(items.slice(i, i + 3));
+    return out;
+  };
+  const otherEntries = () => (gridPage() ? entries().filter((d) => d.action !== "list") : entries());
+  const virtualTracks = computed(() => ["list", "likes", "daily"].includes(r()) && records().length > 0);
+  const virtualGrid = computed(() => gridPage() && listEntries().length > 0);
   const key = computed(() =>
     r() === "list" ? "list:" + s().listID : r() === "result" ? "result:" + s().filter + ":" + s().query : r()
   );
@@ -194,9 +207,98 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
     if (visible && visible === key()) p.offsets.set(visible, Math.max(0, e.offset.y));
   };
 
+  const listHeader = () => (
+    <View style={{ paddingTop: 14, paddingBottom: 12, gap: 12 }}>
+      <Text
+        testID="page-title"
+        role="header"
+        style={{ fontFamily: inkFamily, color: colors.paperBright, fontSize: 30, letterSpacing: 0.4, numberOfLines: 2 }}
+      >
+        {s().playlist || meta()[0]}
+      </Text>
+      {!!s().problem && !s().sheet && <Note text={s().problem} kind="error" />}
+      {!!s().notice && !s().sheet && <Note text={s().notice} />}
+      {otherEntries().length > 0 && (
+        <View>
+          {otherEntries().map((d, i) => (
+            <Row data={d} index={i} accent={col()} />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+
   return (
     <View style={{ flex: 1 }}>
-      {pullable() ? (
+      {virtualTracks() ? (
+        pullable() ? (
+          <List
+            ref={(node) => {
+              scroller = node;
+            }}
+            testID="page-scroll"
+            each={records()}
+            keyExtractor={(t, i) => t.id || String(i)}
+            estimatedItemSize={65}
+            style={{ flex: 1 }}
+            contentStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
+            scrollEventThrottle={32}
+            onRefresh={() => action("account-reload", r())}
+            refreshing={refreshing()}
+            onScroll={onScroll}
+            onScrollEnd={onScrollEnd}
+            header={listHeader}
+          >
+            {(t, i) => <Track data={t()} index={i()} current={t().id === s().current} accent={col()} />}
+          </List>
+        ) : (
+          <List
+            ref={(node) => {
+              scroller = node;
+            }}
+            testID="page-scroll"
+            each={records()}
+            keyExtractor={(t, i) => t.id || String(i)}
+            estimatedItemSize={65}
+            style={{ flex: 1 }}
+            contentStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
+            scrollEventThrottle={32}
+            onScroll={onScroll}
+            onScrollEnd={onScrollEnd}
+            header={listHeader}
+          >
+            {(t, i) => <Track data={t()} index={i()} current={t().id === s().current} accent={col()} />}
+          </List>
+        )
+      ) : virtualGrid() ? (
+        <List
+          ref={(node) => {
+            scroller = node;
+          }}
+          testID="playlist-grid"
+          each={gridRows()}
+          keyExtractor={(grp, i) => grp[0]?.id || String(i)}
+          estimatedItemSize={165}
+          style={{ flex: 1 }}
+          contentStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
+          scrollEventThrottle={32}
+          onRefresh={() => action("account-reload", r())}
+          refreshing={refreshing()}
+          onScroll={onScroll}
+          onScrollEnd={onScrollEnd}
+          header={listHeader}
+        >
+          {(grp) => (
+            <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-start", paddingBottom: 16 }}>
+              {grp().map((d) => (
+                <PlaylistCard data={d} accent={col()} />
+              ))}
+              {grp().length < 3 && <View style={{ flex: 1 }} />}
+              {grp().length < 2 && <View style={{ flex: 1 }} />}
+            </View>
+          )}
+        </List>
+      ) : pullable() ? (
         <Scroll
           ref={(node) => {
             scroller = node;

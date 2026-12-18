@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,14 +27,29 @@ type Entry struct {
 	LastUsed int64  `json:"last_used"`
 }
 
+const lruPersistInterval = 30 * time.Second
+
+var downloadClient = &http.Client{
+	Timeout: 5 * time.Minute,
+	Transport: &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
+	},
+}
+
 // Cache stores downloaded online audio files on disk with LRU eviction.
 type Cache struct {
-	mu       sync.Mutex
-	dir      string
-	maxBytes int64
-	entries  map[string]Entry
-	inFlight map[string]bool
-	lastTick int64
+	mu        sync.RWMutex
+	dir       string
+	maxBytes  int64
+	entries   map[string]Entry
+	inFlight  map[string]bool
+	lastTick  int64
+	lastFlush time.Time
 }
 
 // Open initializes a disk audio cache in dir with the given byte limit.
@@ -69,8 +85,21 @@ func (c *Cache) MaxBytes() int64 {
 	return c.maxBytes
 }
 
+// Has performs an O(1) in-memory check for whether key is cached without any
+// disk I/O or index writes. Use this for UI badge rendering.
+func (c *Cache) Has(key string) bool {
+	if c == nil || c.dir == "" || key == "" {
+		return false
+	}
+	c.mu.RLock()
+	e, ok := c.entries[key]
+	c.mu.RUnlock()
+	return ok && e.File != ""
+}
+
 // Path looks up key in the cache. On hit, it updates the LRU timestamp and
-// returns the local file path.
+// returns the local file path. Index persistence is throttled to avoid disk
+// write storms on repeated lookups.
 func (c *Cache) Path(key string) (string, bool) {
 	if c == nil || c.dir == "" || key == "" {
 		return "", false
@@ -92,7 +121,9 @@ func (c *Cache) Path(key string) (string, bool) {
 	e.Size = info.Size()
 	e.LastUsed = c.nextTickLocked()
 	c.entries[key] = e
-	_ = c.saveIndexLocked()
+	if time.Since(c.lastFlush) >= lruPersistInterval {
+		_ = c.saveIndexLocked()
+	}
 	return full, true
 }
 
@@ -183,7 +214,7 @@ func (c *Cache) DownloadWithHeaders(ctx context.Context, client *http.Client, ke
 	}()
 
 	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Minute}
+		client = downloadClient
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -211,8 +242,8 @@ func (c *Cache) Stats() (count int, totalBytes int64) {
 	if c == nil || c.dir == "" {
 		return 0, 0
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	for _, e := range c.entries {
 		count++
 		totalBytes += e.Size
@@ -331,7 +362,11 @@ func (c *Cache) saveIndexLocked() error {
 		return err
 	}
 	_ = os.Remove(c.indexPath())
-	return os.Rename(tmp, c.indexPath())
+	if err := os.Rename(tmp, c.indexPath()); err != nil {
+		return err
+	}
+	c.lastFlush = time.Now()
+	return nil
 }
 
 func (c *Cache) cleanupTempFiles() {

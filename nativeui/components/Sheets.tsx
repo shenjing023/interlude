@@ -1,4 +1,4 @@
-import { Canvas, Scroll, Text, View, safeAreaInsets } from "nsgo";
+import { Canvas, List, Scroll, Text, View, safeAreaInsets, untracked } from "nsgo";
 import { action } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
 import { Btn, Note, Row, Track } from "../LibraryUI";
@@ -39,6 +39,7 @@ function SheetHandle() {
 function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; progress: number }) {
   const insets = safeAreaInsets();
   const tracks = () => p.s.queueTracks || [];
+  const initialIdx = untracked(() => Math.max(0, tracks().findIndex((t) => t.id === p.s.current)));
   const lift = () => Math.round((1 - p.progress) * 48);
 
   return (
@@ -66,18 +67,25 @@ function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; 
         )}
       </View>
       {tracks().length > 0 ? (
-        <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 18, paddingBottom: 12 }}>
-          {tracks().map((t, i) => (
+        <List
+          each={tracks()}
+          keyExtractor={(t, i) => t.id || String(i)}
+          estimatedItemSize={65}
+          initialScrollIndex={initialIdx}
+          style={{ flex: 1 }}
+          contentStyle={{ paddingHorizontal: 18, paddingBottom: 12 }}
+        >
+          {(t, i) => (
             <Track
-              data={t}
-              index={i}
-              current={t.id === p.s.current}
+              data={t()}
+              index={i()}
+              current={t().id === p.s.current}
               queue={true}
               queueEditable={!!p.s.queueEditable}
               accent={p.accent}
             />
-          ))}
-        </Scroll>
+          )}
+        </List>
       ) : (
         <View testID="queue-empty" style={{ flex: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: 28, gap: 8 }}>
           <Text style={{ color: paper, fontSize: 16, fontWeight: "600" }}>还没有喜欢的歌</Text>

@@ -64,7 +64,22 @@ func accountAction(route string) string {
 	return ""
 }
 
-func (a *nativeApp) reloadAccount(route string) {
+const (
+	searchCacheTTL  = 60 * time.Second
+	accountCacheTTL = 2 * time.Minute
+)
+
+type cachedSearchResult struct {
+	tracks  []nativeTrack
+	expires time.Time
+}
+
+func (a *nativeApp) reloadAccount(route string, force bool) {
+	if !force && len(a.remotePages[route]) > 0 {
+		if ts, ok := a.accountCache[route]; ok && time.Since(ts) < accountCacheTTL {
+			return
+		}
+	}
 	if route == "recommend" || (a.authStatus == "connected" && a.ncmSession.Valid()) {
 		a.fetchAccount(accountAction(route), "")
 	}
@@ -129,7 +144,7 @@ func (a *nativeApp) clearSearchHistory() {
 	a.refresh()
 }
 
-func (a *nativeApp) search(raw, filter string, _ bool) {
+func (a *nativeApp) search(raw, filter string, force bool) {
 	q := strings.TrimSpace(raw)
 	if q == "" {
 		a.fail("请输入歌曲名、歌手或关键词")
@@ -146,6 +161,29 @@ func (a *nativeApp) search(raw, filter string, _ bool) {
 		return
 	}
 	a.recordSearchHistory(q)
+	cacheKey := f + "\x00" + strings.ToLower(q)
+	if !force {
+		if hit, ok := a.searchCache[cacheKey]; ok && time.Now().Before(hit.expires) {
+			a.searchEpoch++
+			a.query, a.filter = q, f
+			a.searchRows = slices.Clone(hit.tracks)
+			for _, item := range hit.tracks {
+				a.remoteTrack[item.ID] = item
+			}
+			a.searchPending = 0
+			a.searchBusy = false
+			a.searchErrs = nil
+			a.problem = ""
+			a.notice = ""
+			if a.route == "search" {
+				a.navTo("result")
+			} else {
+				a.route = "result"
+			}
+			a.refresh()
+			return
+		}
+	}
 	limit := 25
 	if len(targets) > 1 {
 		limit = 15
@@ -220,6 +258,15 @@ func (a *nativeApp) finishSourceSearch(epoch uint64, q, filter, srcKey string, i
 			a.notice = "部分来源暂不可用：" + strings.Join(a.searchErrs, "、")
 		} else {
 			a.notice = ""
+			if !a.searchBusy {
+				if len(a.searchCache) >= 24 {
+					clear(a.searchCache)
+				}
+				a.searchCache[filter+"\x00"+strings.ToLower(q)] = cachedSearchResult{
+					tracks:  slices.Clone(a.searchRows),
+					expires: time.Now().Add(searchCacheTTL),
+				}
+			}
 		}
 	} else if !a.searchBusy {
 		if len(a.searchErrs) > 0 {
@@ -296,6 +343,7 @@ func (a *nativeApp) tryPlayCached(id string, provider source.AudioSource, rawID 
 				}
 				a.updatePlayer("")
 				a.refresh()
+				a.schedulePrefetchNext()
 				return true
 			}
 		}
@@ -313,6 +361,7 @@ func (a *nativeApp) tryPlayCached(id string, provider source.AudioSource, rawID 
 			}
 			a.updatePlayer("")
 			a.refresh()
+			a.schedulePrefetchNext()
 			return true
 		}
 	}
@@ -352,6 +401,82 @@ func (a *nativeApp) finishRemotePlay(id string, provider source.AudioSource, raw
 	}
 	a.updatePlayer("")
 	a.refresh()
+	a.schedulePrefetchNext()
+}
+
+func (a *nativeApp) nextQueueTrackID() string {
+	queue := a.queueIDs()
+	if len(queue) <= 1 {
+		return ""
+	}
+	i := slices.Index(queue, a.current)
+	if i < 0 {
+		return ""
+	}
+	for step := 1; step < len(queue); step++ {
+		id := queue[(i+step)%len(queue)]
+		if id != a.current && a.canPlay(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+func (a *nativeApp) schedulePrefetchNext() {
+	if a.prefetchTimer != nil {
+		a.prefetchTimer.Stop()
+	}
+	cur := a.current
+	a.prefetchTimer = time.AfterFunc(1200*time.Millisecond, func() {
+		a.cx.Post(func() {
+			if a.current != cur || !a.p.playing {
+				return
+			}
+			a.prefetchTrack(a.nextQueueTrackID())
+		})
+	})
+}
+
+func (a *nativeApp) prefetchTrack(id string) {
+	if id == "" || a.sources == nil || a.prefetchInFlight[id] {
+		return
+	}
+	srcKey, rawID, ok := source.ParseID(id)
+	if !ok {
+		return
+	}
+	provider, exists := a.sources.Get(srcKey)
+	if !exists {
+		return
+	}
+	a.ensureLyrics(id, provider, rawID)
+	if a.cache != nil && a.cache.Has(id) {
+		return
+	}
+	if st, cached := a.remoteURL[id]; cached && st.url != "" && time.Now().Before(st.expires) {
+		return
+	}
+	a.prefetchInFlight[id] = true
+	go func() {
+		st, err := provider.Resolve(a.ctx, rawID)
+		a.cx.Post(func() {
+			delete(a.prefetchInFlight, id)
+			if err != nil || st.URL == "" {
+				return
+			}
+			ttl := st.TTL
+			if ttl <= 0 {
+				ttl = 20 * time.Minute
+			}
+			a.remoteURL[id] = cachedNeteaseStream{
+				url:     st.URL,
+				ext:     st.Ext,
+				headers: st.Headers,
+				trial:   st.Trial,
+				expires: time.Now().Add(ttl),
+			}
+		})
+	}()
 }
 
 func (a *nativeApp) ensureLyricsFor(id string) {

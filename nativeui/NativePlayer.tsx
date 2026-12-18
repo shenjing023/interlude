@@ -26,6 +26,7 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
   const elapsed = () => (preview() === null ? v().position : (preview() ?? 0) * v().duration);
   const fraction = computed(() => (v().duration > 0 ? clamp(elapsed() / v().duration) : 0));
   const playing = computed(() => !!v().playing);
+  const problem = computed(() => !!v().problem);
   const art = computed(() => v().track.art || 0);
   const tone = computed(() => mistToneFor(art()));
   const activeLyricIdx = computed(() => {
@@ -36,10 +37,17 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
       return Math.min(parts.length - 1, Math.floor(fraction() * parts.length));
     }
     const now = elapsed() + 0.12;
+    let lo = 0;
+    let hi = parts.length - 1;
     let idx = 0;
-    for (let i = 0; i < parts.length; i++) {
-      if (parts[i].time <= now) idx = i;
-      else break;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (parts[mid].time <= now) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
     }
     return idx;
   });
@@ -157,7 +165,7 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
   });
 
   effect(() => {
-    if (!playing() || reduceMotion() || lifecycle() !== "active") return;
+    if (!playing() || reduceMotion() || lifecycle() !== "active" || showLyrics()) return;
     const start = performance.now() - untracked(phase) * 1000;
     const tick = setInterval(() => phase.set((performance.now() - start) / 1000), 33);
     return () => clearInterval(tick);
@@ -320,7 +328,6 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
         family={p.family}
         leftHand={p.leftHand}
         width={() => size().width}
-        slider={slider}
         onSliderWidth={(w) => slider.set(w)}
         preview={preview}
         elapsed={elapsed}
@@ -338,7 +345,7 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
         onTogglePlay={togglePlay}
       />
 
-      {!!v().problem && (
+      {problem() && (
         <View
           testID="player-retry"
           role="button"

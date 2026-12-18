@@ -101,4 +101,23 @@ func TestDownloadAndCacheHit(t *testing.T) {
 	if hits != 1 {
 		t.Fatalf("expected 1 network fetch (second call hits cache), got %d", hits)
 	}
+	if !c.Has("r:netease:502") || c.Has("r:netease:missing") {
+		t.Fatal("Has() returned unexpected cache membership")
+	}
+}
+
+func BenchmarkCacheHas(b *testing.B) {
+	c, err := Open(b.TempDir(), DefaultMaxBytes)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := c.Put("r:netease:1", "mp3", bytes.NewReader([]byte("payload")), ""); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if !c.Has("r:netease:1") {
+			b.Fatal("expected cache hit")
+		}
+	}
 }

@@ -475,10 +475,13 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 			switch kind {
 			case "netease-my":
 				a.remotePages["cloud"] = ids
+				a.accountCache["cloud"] = time.Now()
 			case "netease-recommend":
 				a.remotePages["recommend"] = ids
+				a.accountCache["recommend"] = time.Now()
 			case "netease-daily":
 				a.remotePages["daily"] = ids
+				a.accountCache["daily"] = time.Now()
 			case "netease-playlist":
 				m := a.remoteMix["r:"+arg]
 				m.ID = "r:" + arg

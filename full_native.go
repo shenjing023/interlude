@@ -114,6 +114,16 @@ type nativeApp struct {
 	searchPending                        int
 	searchErrs                           []string
 	searchBusy                           bool
+	likedSet                             map[string]struct{}
+	likedPtr                             *string
+	likedLen                             int
+	savedMap                             map[string]nativeTrack
+	savedPtr                             *nativeTrack
+	savedLen                             int
+	searchCache                          map[string]cachedSearchResult
+	accountCache                         map[string]time.Time
+	prefetchInFlight                     map[string]bool
+	prefetchTimer                        *time.Timer
 	remoteTrack                          map[string]nativeTrack
 	remoteMix                            map[string]nativeCollection
 	remotePages                          map[string][]string
@@ -144,7 +154,7 @@ func fullRoot(cx *core.Scope) core.Node {
 	return node
 }
 func newNativeApp(cx *core.Scope) *nativeApp {
-	a := &nativeApp{cx: cx, route: "home", filter: "all", remoteTrack: map[string]nativeTrack{}, remoteMix: map[string]nativeCollection{}, remotePages: map[string][]string{}, remoteURL: map[string]cachedNeteaseStream{}, remoteLyrics: map[string][]nativeLyric{}, ncm: netease.NewClient(), bili: bilibili.NewClient(), yt: youtube.NewClient()}
+	a := &nativeApp{cx: cx, route: "home", filter: "all", likedSet: map[string]struct{}{}, savedMap: map[string]nativeTrack{}, searchCache: map[string]cachedSearchResult{}, accountCache: map[string]time.Time{}, prefetchInFlight: map[string]bool{}, remoteTrack: map[string]nativeTrack{}, remoteMix: map[string]nativeCollection{}, remotePages: map[string][]string{}, remoteURL: map[string]cachedNeteaseStream{}, remoteLyrics: map[string][]nativeLyric{}, ncm: netease.NewClient(), bili: bilibili.NewClient(), yt: youtube.NewClient()}
 	a.sources = source.NewRegistry(
 		source.NetEaseAdapter{Client: a.ncm, Session: func() netease.Session { return a.ncmSession }},
 		source.BilibiliAdapter{Client: a.bili},
@@ -164,6 +174,7 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 		a.cache, _ = audiocache.Open(filepath.Join(dir, "audio-cache"), audiocache.DefaultMaxBytes)
 		a.ncmPath = filepath.Join(dir, "netease-session.json")
 	}
+	a.rebuildPrefIndex()
 	a.theme = "sun"
 	a.save()
 	a.p = &controller{cx: cx, onState: a.updatePlayer, nativeAdvance: a.advance}
@@ -172,7 +183,14 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	// Suppress native platform scrollbars globally across every Scroll/List view
 	// by providing a non-nil empty custom scrollbar node (see NSGo scrolling architecture).
 	cx.SetScrollbars(hiddenScrollbar{})
-	cx.Cleanup(func() { a.closeEdits(); a.cancel(); a.p.closePlayer() })
+	cx.Cleanup(func() {
+		if a.prefetchTimer != nil {
+			a.prefetchTimer.Stop()
+		}
+		a.closeEdits()
+		a.cancel()
+		a.p.closePlayer()
+	})
 	cx.OnMediaCommand(a.p.media)
 	cx.OnBackPress(a.back)
 	a.shortcuts()
@@ -291,16 +309,54 @@ func (a *nativeApp) track(id string) (nativeTrack, bool) {
 	t, ok := a.rawTrack(id)
 	return a.displayTrack(t), ok
 }
+func (a *nativeApp) rebuildPrefIndex() {
+	likes := make(map[string]struct{}, len(a.prefs.Likes))
+	for _, id := range a.prefs.Likes {
+		likes[id] = struct{}{}
+	}
+	saved := make(map[string]nativeTrack, len(a.prefs.Saved))
+	for _, t := range a.prefs.Saved {
+		if t.ID != "" {
+			saved[t.ID] = t
+		}
+	}
+	a.likedSet = likes
+	a.likedLen = len(a.prefs.Likes)
+	if a.likedLen > 0 {
+		a.likedPtr = &a.prefs.Likes[0]
+	} else {
+		a.likedPtr = nil
+	}
+	a.savedMap = saved
+	a.savedLen = len(a.prefs.Saved)
+	if a.savedLen > 0 {
+		a.savedPtr = &a.prefs.Saved[0]
+	} else {
+		a.savedPtr = nil
+	}
+}
+func (a *nativeApp) ensurePrefIndex() {
+	var lp *string
+	if len(a.prefs.Likes) > 0 {
+		lp = &a.prefs.Likes[0]
+	}
+	var sp *nativeTrack
+	if len(a.prefs.Saved) > 0 {
+		sp = &a.prefs.Saved[0]
+	}
+	if lp != a.likedPtr || len(a.prefs.Likes) != a.likedLen || sp != a.savedPtr || len(a.prefs.Saved) != a.savedLen {
+		a.rebuildPrefIndex()
+	}
+}
 func (a *nativeApp) rawTrack(id string) (nativeTrack, bool) {
+	a.ensurePrefIndex()
 	if t, ok := a.remoteTrack[id]; ok {
-		t.Liked = slices.Contains(a.prefs.Likes, id)
+		_, t.Liked = a.likedSet[id]
 		return t, true
 	}
-	for _, t := range a.prefs.Saved {
-		if t.ID == id {
-			t.Liked = slices.Contains(a.prefs.Likes, id)
-			return t, true
-		}
+	if t, ok := a.savedMap[id]; ok {
+		_, t.Liked = a.likedSet[id]
+		return t, true
 	}
 	return nativeTrack{}, false
 }
