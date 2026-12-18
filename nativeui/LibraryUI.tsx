@@ -76,7 +76,7 @@ export function PlaylistGrid(p:{items:nativeRow[];accent:string}){
     onPress={()=>action(d.action||"list",d.id||"")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent,borderRadius:12}}
     style={{flex:1,gap:7}}>
     <View style={{width:"100%",aspectRatio:1,borderRadius:12,overflow:"hidden",backgroundColor:card,borderWidth:1,borderColor:edge,alignItems:"center",justifyContent:"center"}}>
-     {d.cover?<Image src={d.cover} style={{position:"absolute",top:0,left:0,right:0,bottom:0,objectFit:"cover"}}/>:
+     {d.cover?<Image src={d.cover} fadeDuration={180} style={{position:"absolute",top:0,left:0,right:0,bottom:0,objectFit:"cover"}}/>:
       <Icon glyph="album" size={26} tint="#5E646D"/>}
      {!!d.badge&&<View style={{position:"absolute",top:6,left:6,flexDirection:"row",alignItems:"center",gap:3,paddingHorizontal:5.5,paddingVertical:2,borderRadius:7,backgroundColor:"rgba(11,13,15,0.56)"}}>
       <Icon glyph="headphone" size={11} tint="#F2F0E8"/>
@@ -99,7 +99,7 @@ export function Track(p:{data:nativeTrack;index:number;queue?:boolean;queueEdita
   if(d().source==="youtube")return {label:"YT",fg:"#E48D8D",bg:"rgba(228,141,141,0.13)",bd:"rgba(228,141,141,0.34)"};
   return null;
  };
- const label=()=>[p.current?"当前曲目":"",d().title,unavailable()?"暂无版权":"",srcBadge()?.label||"",d().vip?"VIP":"",d().artist,d().liked?"已喜欢":""].filter(Boolean).join("，");
+ const label=()=>[p.current?"当前曲目":"",d().title,unavailable()?"暂无版权":"",srcBadge()?.label||"",d().vip?"VIP":"",d().cached?"已缓存":"",d().artist,d().liked?"已喜欢":""].filter(Boolean).join("，");
  const canDrop=()=>!!p.queue&&p.queueEditable!==false;
  return <View style={{...row,gap:6,minHeight:64,opacity:unavailable()?.5:1,paddingHorizontal:p.current?10:0,borderRadius:p.current?14:0,backgroundColor:p.current?"rgba(123,181,183,0.09)":"transparent",borderWidth:p.current?1:0,borderColor:p.current?"rgba(123,181,183,0.20)":"transparent",borderBottomWidth:1,borderBottomColor:p.current?"rgba(123,181,183,0.20)":hairline}}>
   <View testID={"track-"+id()} role={p.readOnly?"text":"button"} accessible={true} focusable={!p.readOnly}
@@ -116,6 +116,7 @@ export function Track(p:{data:nativeTrack;index:number;queue?:boolean;queueEdita
     </View>
     <Text style={{color:ash,fontSize:12.5,numberOfLines:1}}>{[d().artist,unavailable()?"暂无版权":d().note].filter(Boolean).join(" · ")}</Text>
    </View>
+   {!!d().cached&&<Icon glyph="local" size={13} tint="rgba(123,181,183,0.72)"/>}
    {!!d().liked&&<Icon glyph="heart" size={14} tint={p.accent} filled={true}/>}
    {!!d().seconds&&<Text style={{fontSize:11.5,color:"#6E747D",fontFamily:"monospace"}}>{formatTime(d().seconds)}</Text>}
   </View>

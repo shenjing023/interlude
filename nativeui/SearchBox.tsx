@@ -20,6 +20,7 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
  const text=signal(screen().query||"");
  const same=()=>text().trim()===screen().query;
  const entries=()=>screen().tracks||[];
+ const history=()=>screen().searchHistory||[];
  const activeFilter=()=>screen().filter||"all";
  let input:YNode|undefined;
  const committed=computed(()=>screen().query||"");
@@ -55,6 +56,16 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
 
    {(!same()||screen().route==="search")&&<View style={{gap:12,paddingTop:8}}>
     {!!screen().problem&&!text().trim()&&<Note kind="error" text={screen().problem}/>}
+
+    {history().length>0&&<View style={{gap:8}}>
+     <View style={{...row,paddingTop:6}}>
+      <Text style={{fontSize:13,fontWeight:"700",color:"#C7C9CE",letterSpacing:1}}>最近搜索</Text>
+      <Btn id="clear-search-history" label="清空" flat={true} shade={ash} run={()=>action("clear-search-history","")}/>
+     </View>
+     <View style={{...row,gap:8,justifyContent:"flex-start",flexWrap:"wrap"}}>
+      {history().map((q,i)=><Btn id={"history-"+i} label={q} run={()=>{text.set(q);input?.blur();submit("search",q,activeFilter());}}/>)}
+     </View>
+    </View>}
 
     <Caption label="快速前往"/>
     <View style={{...row,gap:8,justifyContent:"flex-start",flexWrap:"wrap"}}>

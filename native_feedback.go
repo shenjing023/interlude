@@ -71,6 +71,9 @@ func (a *nativeApp) displayTrack(t nativeTrack) nativeTrack {
 	if p := a.pending; p != nil && p.id == t.ID {
 		t.Liked = p.liked
 	}
+	if a.cache != nil && t.ID != "" {
+		_, t.Cached = a.cache.Path(t.ID)
+	}
 	return t
 }
 

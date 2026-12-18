@@ -44,9 +44,9 @@ var nativeRoutes = []string{
 }
 
 type nativeTrack struct {
-	ID, Title, Artist, Note, Source string
-	Seconds, Art                    int
-	Liked, Playable, VIP            bool
+	ID, Title, Artist, Note, Source, Cover string
+	Seconds, Art                           int
+	Liked, Playable, VIP, Cached           bool
 }
 type nativeRow struct {
 	ID, Label, Note, Action, Cover, Badge string
@@ -69,6 +69,7 @@ type nativeScreen struct {
 	Rows                                                                               []nativeRow
 	Tracks                                                                             []nativeTrack
 	QueueTracks                                                                        []nativeTrack
+	SearchHistory                                                                      []string
 }
 type nativeLyric struct {
 	Time float64
@@ -83,10 +84,11 @@ type nativePlayback struct {
 	Problem            string
 }
 type nativePrefs struct {
-	PlayMode string
-	LeftHand bool
-	Likes    []string
-	Saved    []nativeTrack
+	PlayMode      string
+	LeftHand      bool
+	Likes         []string
+	Saved         []nativeTrack
+	SearchHistory []string
 }
 type nativeApp struct {
 	cx                                   *core.Scope
@@ -106,7 +108,7 @@ type nativeApp struct {
 	filter                               string
 	problem, notice, handle              string
 	sheet                                string
-	playErr                              string
+	playErr, retriedTrackID              string
 	searchEpoch, accountEpoch, playEpoch uint64
 	searchRows                           []nativeTrack
 	searchPending                        int
@@ -335,6 +337,9 @@ func (a *nativeApp) assign(id, source string, play, record bool) bool {
 	if !ok {
 		return false
 	}
+	if id != a.current {
+		a.retriedTrackID = ""
+	}
 	if id != a.current || a.p.nativeItem == nil || a.p.nativeItem.uri != uri {
 		a.p.closePlayer()
 		a.p.position = 0
@@ -349,7 +354,17 @@ func (a *nativeApp) assign(id, source string, play, record bool) bool {
 }
 func (a *nativeApp) updatePlayer(problem string) {
 	if problem != "" {
+		if a.current != "" && a.sourceFor(a.current) != "" && a.retriedTrackID != a.current {
+			if a.p.nativeItem == nil || strings.HasPrefix(a.p.nativeItem.uri, "http") {
+				a.retriedTrackID = a.current
+				delete(a.remoteURL, a.current)
+				a.playRemoteTrack(a.current, false, 0)
+				return
+			}
+		}
 		a.playErr = "无法播放这首音频"
+	} else if a.p.playing && a.p.position > 0 && a.retriedTrackID == a.current {
+		a.retriedTrackID = ""
 	}
 	t, _ := a.track(a.current)
 	var lyrics []nativeLyric

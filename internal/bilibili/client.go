@@ -40,6 +40,7 @@ type Track struct {
 	BVID     string
 	Title    string
 	Author   string
+	CoverURL string
 	Duration int
 }
 
@@ -109,6 +110,7 @@ func (c *Client) SearchAudio(ctx context.Context, query string, limit int) ([]Tr
 				BVID     string `json:"bvid"`
 				Title    string `json:"title"`
 				Author   string `json:"author"`
+				Pic      string `json:"pic"`
 				Duration string `json:"duration"`
 			} `json:"result"`
 		} `json:"data"`
@@ -146,6 +148,7 @@ func (c *Client) SearchAudio(ctx context.Context, query string, limit int) ([]Tr
 			BVID:     bvid,
 			Title:    title,
 			Author:   strings.TrimSpace(html.UnescapeString(item.Author)),
+			CoverURL: normalizePicURL(item.Pic),
 			Duration: dur,
 		})
 		if len(out) >= limit {
@@ -153,6 +156,20 @@ func (c *Client) SearchAudio(ctx context.Context, query string, limit int) ([]Tr
 		}
 	}
 	return out, nil
+}
+
+func normalizePicURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if strings.HasPrefix(u, "//") {
+		return "https:" + u
+	}
+	if strings.HasPrefix(u, "http://") {
+		return "https://" + strings.TrimPrefix(u, "http://")
+	}
+	return u
 }
 
 // AudioURL resolves a Bilibili BV ID into a playable DASH audio stream.

@@ -105,7 +105,7 @@ func (a *nativeApp) refresh() {
 	n := a.notice
 	s := nativeScreen{Route: a.route, ListID: a.playlist, ActiveTab: a.primaryTab(), Current: a.current, QueueSize: len(queue), QueueTitle: a.queueTitle(), QueueEditable: a.queueIsLikes(), AppVersion: cachedAppVersion, Sheet: a.sheet, QueueOpen: a.sheet == "queue", PlayMode: a.playMode(), Prompt: a.prompt, Theme: a.theme, CanBack: len(a.nav) > 0, Selected: a.selected,
 		Query: a.query, Filter: a.filter, Problem: p, Notice: n, Auth: a.authStatus, Handle: a.handle, QR: a.qr, LeftHand: a.prefs.LeftHand,
-		SheetRows: []nativeRow{}, Rows: []nativeRow{}, Tracks: []nativeTrack{}, QueueTracks: []nativeTrack{}}
+		SheetRows: []nativeRow{}, Rows: []nativeRow{}, Tracks: []nativeTrack{}, QueueTracks: []nativeTrack{}, SearchHistory: slices.Clone(a.prefs.SearchHistory)}
 	switch a.sheet {
 	case "queue":
 		s.QueueTracks = a.tracks(queue)
@@ -214,6 +214,9 @@ func (a *nativeApp) refresh() {
 	if s.QueueTracks == nil {
 		s.QueueTracks = []nativeTrack{}
 	}
+	if s.SearchHistory == nil {
+		s.SearchHistory = []string{}
+	}
 	a.screen.Set(&s)
 }
 func (a *nativeApp) action(kind, id string) {
@@ -223,8 +226,6 @@ func (a *nativeApp) action(kind, id string) {
 		return
 	}
 	switch kind {
-	case "commands":
-		a.showCommands()
 	case "undo":
 		a.undo()
 	case "dismiss":
@@ -241,10 +242,13 @@ func (a *nativeApp) action(kind, id string) {
 			return
 		}
 		a.refresh()
+	case "clear-search-history":
+		a.clearSearchHistory()
 	case "retry-search":
 		a.search(a.query, a.filter, false)
 	case "retry-play":
 		a.playErr = ""
+		a.retriedTrackID = ""
 		if a.sourceFor(a.current) != "" {
 			delete(a.remoteURL, a.current)
 			a.playRemoteTrack(a.current, false, 0)
@@ -367,8 +371,6 @@ func (a *nativeApp) action(kind, id string) {
 func (a *nativeApp) submit(kind, text, ext string) {
 	switch kind {
 	case "search":
-		if !a.command(text, ext) {
-			a.search(text, ext, false)
-		}
+		a.search(text, ext, false)
 	}
 }

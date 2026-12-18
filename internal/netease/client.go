@@ -71,6 +71,7 @@ type Track struct {
 	Title       string
 	Artist      string
 	Album       string
+	CoverURL    string
 	Duration    int // seconds
 	Fee         int // 0=free, 1=VIP, 4=paid album, 8=free low-quality
 	VIP         bool
@@ -716,7 +717,8 @@ type rawSong struct {
 		Name string `json:"name"`
 	} `json:"ar"`
 	AL struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		PicURL string `json:"picUrl"`
 	} `json:"al"`
 }
 
@@ -756,6 +758,7 @@ func convertSongs(list []rawSong, privs map[int64]rawPrivilege) []Track {
 			Title:       strings.TrimSpace(s.Name),
 			Artist:      strings.Join(artists, " / "),
 			Album:       strings.TrimSpace(s.AL.Name),
+			CoverURL:    normalizeCoverURL(s.AL.PicURL),
 			Duration:    s.DT / 1000,
 			Fee:         s.Fee,
 			VIP:         s.Fee == 1,

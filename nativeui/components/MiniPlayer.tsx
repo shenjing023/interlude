@@ -1,4 +1,4 @@
-import { Canvas, Text, View, computed } from "nsgo";
+import { Canvas, Image, Text, View, computed } from "nsgo";
 import { action, nav, readPlayback, toggle } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
 import { Icon } from "../icons";
@@ -53,11 +53,20 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
             width: 42,
             height: 42,
             borderRadius: 13,
+            overflow: "hidden",
             justifyContent: "center",
             alignItems: "center",
           }}
         >
-          <Icon glyph={v().playing ? "sound" : "album"} tint={p.accent} size={20} />
+          {v().track.cover ? (
+            <Image
+              src={v().track.cover}
+              fadeDuration={180}
+              style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, objectFit: "cover" }}
+            />
+          ) : (
+            <Icon glyph={v().playing ? "sound" : "album"} tint={p.accent} size={20} />
+          )}
         </View>
         <View style={{ flex: 1, gap: 3 }}>
           <Text style={{ color: colors.paperBright, fontSize: 14.5, fontWeight: "600", numberOfLines: 1 }}>

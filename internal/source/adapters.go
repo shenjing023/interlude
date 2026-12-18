@@ -47,6 +47,7 @@ func (a NetEaseAdapter) Search(ctx context.Context, query string, limit int) ([]
 			Artist:   t.Artist,
 			Note:     note,
 			Source:   a.Key(),
+			CoverURL: t.CoverURL,
 			Seconds:  t.Duration,
 			Playable: !t.Unavailable,
 			VIP:      t.VIP,
@@ -111,6 +112,7 @@ func (a BilibiliAdapter) Search(ctx context.Context, query string, limit int) ([
 			Artist:   t.Author,
 			Note:     "B站",
 			Source:   a.Key(),
+			CoverURL: t.CoverURL,
 			Seconds:  t.Duration,
 			Playable: true,
 		})
@@ -159,6 +161,7 @@ func (a YouTubeAdapter) Search(ctx context.Context, query string, limit int) ([]
 			Artist:   t.Author,
 			Note:     "YouTube",
 			Source:   a.Key(),
+			CoverURL: t.CoverURL,
 			Seconds:  t.Duration,
 			Playable: true,
 		})

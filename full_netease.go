@@ -514,6 +514,7 @@ func (a *nativeApp) addDirectNetEaseTrack(t netease.Track) nativeTrack {
 		Title:    t.Title,
 		Artist:   t.Artist,
 		Source:   "netease",
+		Cover:    t.CoverURL,
 		Note:     note,
 		Seconds:  t.Duration,
 		Playable: !t.Unavailable,
@@ -533,9 +534,7 @@ func (a *nativeApp) cacheRemoteTrack(id, rawURL, ext string, headers map[string]
 			return
 		}
 		a.cx.Post(func() {
-			if a.route == "settings" {
-				a.refresh()
-			}
+			a.refresh()
 		})
 	}()
 }

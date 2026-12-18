@@ -99,6 +99,36 @@ func (a *nativeApp) resetSearch() {
 	a.filter = "all"
 }
 
+func (a *nativeApp) recordSearchHistory(q string) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return
+	}
+	const maxSearchHistory = 10
+	next := make([]string, 0, min(len(a.prefs.SearchHistory)+1, maxSearchHistory))
+	next = append(next, q)
+	for _, old := range a.prefs.SearchHistory {
+		if strings.EqualFold(old, q) {
+			continue
+		}
+		next = append(next, old)
+		if len(next) >= maxSearchHistory {
+			break
+		}
+	}
+	a.prefs.SearchHistory = next
+	a.save()
+}
+
+func (a *nativeApp) clearSearchHistory() {
+	if len(a.prefs.SearchHistory) == 0 {
+		return
+	}
+	a.prefs.SearchHistory = nil
+	a.save()
+	a.refresh()
+}
+
 func (a *nativeApp) search(raw, filter string, _ bool) {
 	q := strings.TrimSpace(raw)
 	if q == "" {
@@ -115,6 +145,7 @@ func (a *nativeApp) search(raw, filter string, _ bool) {
 		a.fail("暂无可用音源")
 		return
 	}
+	a.recordSearchHistory(q)
 	limit := 25
 	if len(targets) > 1 {
 		limit = 15
@@ -147,6 +178,7 @@ func (a *nativeApp) search(raw, filter string, _ bool) {
 					Title:    t.Title,
 					Artist:   t.Artist,
 					Source:   t.Source,
+					Cover:    t.CoverURL,
 					Note:     t.Note,
 					Seconds:  t.Seconds,
 					Playable: t.Playable,

@@ -26,6 +26,7 @@ type Track struct {
 	VideoID  string
 	Title    string
 	Author   string
+	CoverURL string
 	Duration int
 }
 
@@ -112,10 +113,38 @@ func (c *Client) SearchAudio(ctx context.Context, query string, limit int) ([]Tr
 			VideoID:  vid,
 			Title:    title,
 			Author:   author,
+			CoverURL: extractThumbnailURL(vr["thumbnail"], vid),
 			Duration: dur,
 		})
 	})
 	return out, nil
+}
+
+func extractThumbnailURL(raw any, vid string) string {
+	if m, ok := raw.(map[string]any); ok {
+		if thumbs, ok := m["thumbnails"].([]any); ok {
+			for i := len(thumbs) - 1; i >= 0; i-- {
+				if tm, ok := thumbs[i].(map[string]any); ok {
+					if u, ok := tm["url"].(string); ok {
+						u = strings.TrimSpace(u)
+						if strings.HasPrefix(u, "//") {
+							return "https:" + u
+						}
+						if strings.HasPrefix(u, "http://") {
+							return "https://" + strings.TrimPrefix(u, "http://")
+						}
+						if u != "" {
+							return u
+						}
+					}
+				}
+			}
+		}
+	}
+	if vid != "" {
+		return "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"
+	}
+	return ""
 }
 
 type innerTubeProfile struct {
