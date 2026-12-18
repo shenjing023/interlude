@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log"
-	"slices"
 	"strings"
 	"time"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/audio/stream"
 	"github.com/nsgo-dev/nsgo/core"
-	"github.com/shenjing023/interlude/internal/catalog"
 )
 
 func main() {
@@ -19,55 +17,28 @@ func main() {
 }
 
 type controller struct {
-	legacyState
 	cx               *core.Scope
-	theme            catalog.Theme
 	onState          func(problem string)
 	nativeItem       *playbackItem
 	nativeAdvance    func(dir int, play, ended bool)
 	player           *audio.Player
 	streamInput      *stream.Input
-	index            int
-	order            []int
 	position         time.Duration
 	lastEvent        time.Time
 	playing, session bool
 	gen              uint64
 }
 
-func sanitizeOrder(theme catalog.Theme, in []int) []int {
-	if len(in) == 0 || len(in) > len(theme.Tracks) {
-		return slices.Clone(theme.Order)
-	}
-	out := make([]int, 0, len(in))
-	for _, index := range in {
-		if _, ok := theme.Track(index); ok && !slices.Contains(out, index) {
-			out = append(out, index)
-		}
-	}
-	if len(out) == 0 {
-		return slices.Clone(theme.Order)
-	}
-	return out
-}
-
-func (p *controller) selectTrack(index int, to time.Duration, play bool) {
-	if _, ok := p.theme.Track(index); !ok {
-		return
-	}
-	p.closePlayer()
-	p.index = index
-	p.seek(to)
-	p.set(play)
-	p.publish()
-}
 func (p *controller) ensure() {
 	if p.player != nil {
 		return
 	}
+	item := p.activeItem()
+	if item.uri == "" {
+		return
+	}
 	p.gen++
 	active := p.gen
-	item := p.activeItem()
 	src := audio.Source{URI: item.uri}
 	if len(item.headers) > 0 && strings.HasPrefix(item.uri, "http") {
 		name := "audio.m4a"
@@ -87,14 +58,10 @@ func (p *controller) ensure() {
 	}
 	p.player = audio.NewPlayer(p.cx, src, audio.PlayerOptions{
 		OnLoad: func(duration time.Duration) {
-			if active == p.gen {
-				if p.nativeItem != nil && duration > 0 {
-					p.nativeItem.duration = duration
-					p.publish()
-					p.send("state", true, "")
-				} else {
-					p.legacyLoaded(duration)
-				}
+			if active == p.gen && p.nativeItem != nil && duration > 0 {
+				p.nativeItem.duration = duration
+				p.publish()
+				p.notify("")
 			}
 		},
 		AudioSession:     core.AudioSessionPlayback,
@@ -105,7 +72,7 @@ func (p *controller) ensure() {
 			}
 			p.position = pos
 			if time.Since(p.lastEvent) > 180*time.Millisecond {
-				p.send("state", false, "")
+				p.notify("")
 			}
 		},
 		OnPause: func(reason audio.PauseReason) {
@@ -114,7 +81,7 @@ func (p *controller) ensure() {
 			}
 			p.playing = false
 			p.publish()
-			p.send("state", true, "")
+			p.notify("")
 		},
 		OnEnd: func() {
 			if active != p.gen || !p.playing {
@@ -132,6 +99,7 @@ func (p *controller) ensure() {
 		p.player.Seek(p.position)
 	}
 }
+
 func (p *controller) failed(err error) {
 	if !p.playing {
 		return
@@ -139,8 +107,9 @@ func (p *controller) failed(err error) {
 	p.playing = false
 	log.Printf("native playback failed: %T", err)
 	p.publish()
-	p.send("state", true, "media unavailable")
+	p.notify("media unavailable")
 }
+
 func (p *controller) closePlayer() {
 	p.gen++
 	if p.player != nil {
@@ -153,12 +122,16 @@ func (p *controller) closePlayer() {
 	}
 	p.playing = false
 }
+
 func (p *controller) set(v bool) {
 	if v == p.playing {
 		return
 	}
 	if v {
 		p.ensure()
+		if p.player == nil {
+			return
+		}
 		p.session = true
 		p.playing = true
 		p.publish()
@@ -176,6 +149,7 @@ func (p *controller) set(v bool) {
 		p.publish()
 	}
 }
+
 func (p *controller) seek(position time.Duration) {
 	p.position = min(max(0, position), p.activeDuration())
 	if p.player != nil {
@@ -183,17 +157,8 @@ func (p *controller) seek(position time.Duration) {
 	}
 	p.publish()
 }
-func (p *controller) next(dir int) int {
-	s := p.order
-	if len(s) == 0 {
-		return p.theme.Step(p.index, dir)
-	}
-	return s[nextIndex(slices.Index(s, p.index), dir, len(s))]
-}
+
 func (p *controller) media(m core.MediaCommand) {
-	if p.legacyPaneOpen() {
-		return
-	}
 	switch m.Kind {
 	case core.MediaPlay:
 		p.set(true)
@@ -215,8 +180,9 @@ func (p *controller) media(m core.MediaCommand) {
 	default:
 		return
 	}
-	p.send("state", true, "")
+	p.notify("")
 }
+
 func (p *controller) publish() {
 	if !p.session {
 		return
@@ -231,14 +197,10 @@ func (p *controller) publish() {
 		Commands: []core.MediaCommandKind{core.MediaPlay, core.MediaPause, core.MediaTogglePlayPause, core.MediaStop, core.MediaNext, core.MediaPrevious, core.MediaSeek},
 	})
 }
-func (p *controller) send(kind string, force bool, problem string) {
-	if p.onState != nil {
-		if kind == "state" {
-			p.onState(problem)
-			p.lastEvent = time.Now()
-		}
-		return
-	}
 
-	p.legacySend(kind, force, problem)
+func (p *controller) notify(problem string) {
+	if p.onState != nil {
+		p.onState(problem)
+		p.lastEvent = time.Now()
+	}
 }

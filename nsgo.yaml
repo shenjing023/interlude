@@ -13,14 +13,11 @@ mobile:
   exclude_resources:
     # The approved serif font is bundled by the compiled TSX import.
     - fonts/sun-ink.woff
-    # Built-in sample MP3 tracks are excluded from the app package.
-    - audio/
 dev:
   target: android
 build:
   targets: [android_arm64]
   release_tags:
-    - interlude_slim
     - nsgo_noselectionformat
     - nsgo_notailwind
     - nsgo_nocustomcursor

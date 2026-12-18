@@ -11,7 +11,6 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
-	"github.com/shenjing023/interlude/internal/catalog"
 	"github.com/shenjing023/interlude/internal/state"
 )
 
@@ -31,17 +30,21 @@ func nativeTestApp(t *testing.T, w, h int) (*nsgotest.App, *nativeApp) {
 		}),
 		func(a *nsgotest.App) {
 			a.AudioDurations = map[string]time.Duration{}
-			for _, t := range catalog.All() {
-				for _, s := range t.Tracks {
-					a.AudioDurations["asset:"+s.Asset] = s.Duration()
-				}
-			}
 		})
 	return app, model
 }
 func runState(app *nsgotest.App, m *nativeApp, run func()) {
 	m.cx.Post(run)
 	app.Settle()
+}
+func verifyNoWeb(t *testing.T, v *nsgotest.View) {
+	t.Helper()
+	if v.Kind == nsgotest.KindWeb {
+		t.Fatal("app unexpectedly contains a WebView")
+	}
+	for _, child := range v.Children {
+		verifyNoWeb(t, child)
+	}
 }
 func nativeView(t *testing.T, a *nsgotest.App, id string) {
 	t.Helper()
@@ -53,10 +56,8 @@ func nativeView(t *testing.T, a *nsgotest.App, id string) {
 }
 func seedNeteaseTrack(t *testing.T, app *nsgotest.App, m *nativeApp, id, title string) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("resources", "audio", "sun-00.mp3"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := []byte("ID3\x03\x00\x00\x00\x00\x00\x00")
+	var err error
 	runState(app, m, func() {
 		path, e := m.cache.Put(id, "mp3", bytes.NewReader(raw), "")
 		if e != nil {
@@ -181,12 +182,8 @@ func TestAllNativeRoutesAndThemes(t *testing.T) {
 	if v.Kind != nsgotest.KindCanvas || v.Frame.Size.Width < 385 {
 		t.Fatalf("horizon mist not a native artwork: %+v", v)
 	}
-	if m.theme != string(catalog.Sun) || m.prefs.Fixed != catalog.Sun {
-		t.Fatalf("fixed single theme not locked: theme=%q fixed=%q", m.theme, m.prefs.Fixed)
-	}
-	saved, err := state.Read(m.path)
-	if err != nil || saved.LastTheme != catalog.Style(m.theme) {
-		t.Fatalf("launch preferences: %+v %v", saved, err)
+	if m.theme != "sun" {
+		t.Fatalf("fixed single theme not locked: theme=%q", m.theme)
 	}
 }
 func TestNativeAccountAndHeroPlay(t *testing.T) {

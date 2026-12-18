@@ -3,9 +3,8 @@ import type { GestureResponderEvent, KeyEvent, Size, ViewStyle, YNode } from "ns
 import { action, next, previous, readPlayback, seek, toggle } from "interlude/full";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
-import { clamp } from "./scene";
 import { paintArtwork } from "./artwork";
-import { mistToneFor, singleTheme } from "./themes";
+import { clamp, mistToneFor, singleTheme } from "./themes";
 
 const fill: ViewStyle = { position: "absolute", left: 0, right: 0, bottom: 0, top: 0 };
 const row: ViewStyle = { flexDirection: "row", alignItems: "center", justifyContent: "space-between" };

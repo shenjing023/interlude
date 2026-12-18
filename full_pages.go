@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/shenjing023/interlude/internal/catalog"
 )
 
 //go:embed nsgo.yaml
@@ -105,7 +103,7 @@ func (a *nativeApp) refresh() {
 	likes := a.likeIDs()
 	p := a.problem
 	n := a.notice
-	s := nativeScreen{Route: a.route, ListID: a.playlist, ActiveTab: a.primaryTab(), Current: a.current, QueueSize: len(queue), QueueTitle: a.queueTitle(), QueueEditable: a.queueIsLikes(), AppVersion: cachedAppVersion, Sheet: a.sheet, QueueOpen: a.sheet == "queue", PlayMode: a.playMode(), Prompt: a.prompt, Theme: a.theme, CanBack: len(a.nav) > 0, Random: a.prefs.Fixed == "", Selected: a.selected,
+	s := nativeScreen{Route: a.route, ListID: a.playlist, ActiveTab: a.primaryTab(), Current: a.current, QueueSize: len(queue), QueueTitle: a.queueTitle(), QueueEditable: a.queueIsLikes(), AppVersion: cachedAppVersion, Sheet: a.sheet, QueueOpen: a.sheet == "queue", PlayMode: a.playMode(), Prompt: a.prompt, Theme: a.theme, CanBack: len(a.nav) > 0, Selected: a.selected,
 		Query: a.query, Filter: a.filter, Problem: p, Notice: n, Auth: a.authStatus, Handle: a.handle, QR: a.qr, LeftHand: a.prefs.LeftHand,
 		SheetRows: []nativeRow{}, Rows: []nativeRow{}, Tracks: []nativeTrack{}, QueueTracks: []nativeTrack{}}
 	switch a.sheet {
@@ -352,27 +350,6 @@ func (a *nativeApp) action(kind, id string) {
 				a.inform("当前没有已缓存的音频", nil, nil)
 			}
 		}
-	case "theme":
-		if _, ok := catalog.ThemeFor(catalog.Style(id)); ok {
-			oldTheme, oldFixed := a.theme, a.prefs.Fixed
-			a.prefs.Fixed = catalog.Style(id)
-			a.theme = id
-			if !a.save() {
-				a.theme, a.prefs.Fixed = oldTheme, oldFixed
-			}
-			a.refresh()
-		}
-	case "random":
-		oldTheme, oldFixed := a.theme, a.prefs.Fixed
-		a.prefs.Fixed = ""
-		t, err := catalog.Pick(catalog.Style(a.theme))
-		if err == nil {
-			a.theme = string(t.Key)
-		}
-		if !a.save() {
-			a.theme, a.prefs.Fixed = oldTheme, oldFixed
-		}
-		a.refresh()
 	case "hand":
 		if id != "right" && id != "left" {
 			return

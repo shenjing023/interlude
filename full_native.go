@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"math"
 	"math/rand/v2"
 	"path/filepath"
-
 	"slices"
 	"strings"
 	"time"
@@ -17,14 +17,16 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/shenjing023/interlude/internal/audiocache"
 	"github.com/shenjing023/interlude/internal/bilibili"
-	"github.com/shenjing023/interlude/internal/catalog"
 	"github.com/shenjing023/interlude/internal/netease"
 	"github.com/shenjing023/interlude/internal/state"
 	"github.com/shenjing023/interlude/internal/youtube"
 )
 
+//go:embed nativeui/*.tsx nativeui/*.ts resources/fonts/sun-ink.woff nsgo.yaml
+var uiSource embed.FS
+
 var (
-	fullUI  = compiler.App(sunSource, "nativeui/FullApp.tsx")
+	fullUI  = compiler.App(uiSource, "nativeui/FullApp.tsx")
 	fullKey = core.NewKey[*nativeApp]("interlude.nativeApp", nil)
 )
 
@@ -80,7 +82,6 @@ type nativePlayback struct {
 	Problem            string
 }
 type nativePrefs struct {
-	Fixed    catalog.Style
 	PlayMode string
 	LeftHand bool
 	Likes    []string
@@ -154,11 +155,9 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 		a.cache, _ = audiocache.Open(filepath.Join(dir, "audio-cache"), audiocache.DefaultMaxBytes)
 		a.ncmPath = filepath.Join(dir, "netease-session.json")
 	}
-	theme, _ := catalog.ThemeFor(catalog.Sun)
-	a.prefs.Fixed = catalog.Sun
-	a.theme = string(theme.Key)
+	a.theme = "sun"
 	a.save()
-	a.p = &controller{cx: cx, theme: theme, index: theme.Order[0], order: slices.Clone(theme.Order), onState: a.updatePlayer, nativeAdvance: a.advance}
+	a.p = &controller{cx: cx, onState: a.updatePlayer, nativeAdvance: a.advance}
 	cx.SetAppearance(core.AppearanceDark)
 	cx.SetStatusBar(core.StatusBarSetting{Foreground: core.StatusBarLight})
 	// Suppress native platform scrollbars globally across every Scroll/List view
@@ -188,7 +187,7 @@ func (a *nativeApp) save() bool {
 		return false
 	}
 	if err == nil {
-		err = state.Write(a.path, state.Local{LastTheme: catalog.Style(a.theme), Prefs: b})
+		err = state.Write(a.path, state.Local{Prefs: b})
 	}
 	if err != nil {
 		a.notice = "无法写入本地存储，请检查可用空间"

@@ -1,4 +1,4 @@
-// Package state persists app-local demo preferences, never account credentials.
+// Package state persists app-local preferences, never account credentials.
 package state
 
 import (
@@ -7,15 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-
-	"github.com/shenjing023/interlude/internal/catalog"
 )
 
 const MaxPrefs = 32 << 10
 
 type Local struct {
-	LastTheme catalog.Style   `json:"lastTheme,omitempty"`
-	Prefs     json.RawMessage `json:"preferences,omitempty"`
+	Prefs json.RawMessage `json:"preferences,omitempty"`
 }
 
 func Read(file string) (Local, error) {
@@ -43,9 +40,11 @@ func Read(file string) (Local, error) {
 	}
 	return s, nil
 }
+
 func ValidPrefs(raw json.RawMessage) bool {
 	return len(raw) > 1 && len(raw) <= MaxPrefs && raw[0] == '{' && json.Valid(raw)
 }
+
 func Write(file string, data Local) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 		return err

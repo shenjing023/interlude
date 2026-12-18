@@ -2,7 +2,6 @@ package state
 
 import (
 	"encoding/json"
-	"github.com/shenjing023/interlude/internal/catalog"
 	"path/filepath"
 	"testing"
 )
@@ -10,23 +9,18 @@ import (
 func TestSaveReloadLocalState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	s, err := Read(path)
-	if err != nil || s.LastTheme != "" {
+	if err != nil || len(s.Prefs) != 0 {
 		t.Fatalf("initial read: %+v, %v", s, err)
 	}
-	value := Local{LastTheme: catalog.Moon, Prefs: json.RawMessage("{\"moon\":{\"liked\":[1]}}")}
+	value := Local{Prefs: json.RawMessage(`{"likes":["r:netease:1"]}`)}
 	if err := Write(path, value); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Read(path)
-	if err != nil || value.LastTheme != got.LastTheme || string(value.Prefs) != string(got.Prefs) {
+	if err != nil || string(value.Prefs) != string(got.Prefs) {
 		t.Fatalf("loaded: %+v, %v", got, err)
 	}
-	value.LastTheme = catalog.Sun
-	if err := Write(path, value); err != nil {
-		t.Fatal(err)
-	}
-	got, err = Read(path)
-	if err != nil || got.LastTheme != catalog.Sun || ValidPrefs(json.RawMessage("[]")) {
-		t.Fatalf("updated: %+v, %v", got, err)
+	if ValidPrefs(json.RawMessage("[]")) {
+		t.Fatal("array should not be valid prefs")
 	}
 }

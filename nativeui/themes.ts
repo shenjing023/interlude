@@ -1,5 +1,6 @@
 import type { CanvasRenderingContext2D as Draw } from "nsgo";
-import { clamp } from "./scene";
+
+export function clamp(n: number) { return Math.min(1, Math.max(0, n)); }
 
 export type MistTone = {
   rgb: [number, number, number];
@@ -30,26 +31,7 @@ export const singleTheme = {
   accent: "#7BB5B7",
 };
 
-// Keep themeMeta & artTitle exports mapped to the single fixed theme for full compatibility
-export const themeMeta: Record<string, { label: string; subtitle: string; bg: string; fg: string; accent: string }> = {
-  sun: singleTheme,
-  back: singleTheme,
-  orbit: singleTheme,
-  radio: singleTheme,
-  coast: singleTheme,
-  moon: singleTheme,
-  catape: singleTheme,
-};
 
-export const artTitle: Record<string, string> = {
-  sun: "雾窗地平",
-  back: "雾窗地平",
-  orbit: "雾窗地平",
-  radio: "雾窗地平",
-  coast: "雾窗地平",
-  moon: "雾窗地平",
-  catape: "雾窗地平",
-};
 
 const tau = Math.PI * 2;
 const { sin, cos } = Math;
