@@ -176,7 +176,7 @@ func (a *nativeApp) refresh() {
 	p := a.problem
 	n := a.notice
 	s := nativeScreen{Route: a.route, ListID: a.playlist, ActiveTab: a.primaryTab(), Current: a.current, QueueSize: len(a.queue), Prompt: a.prompt, Disabled: slices.Clone(a.prefs.Disabled), Theme: a.theme, CanBack: len(a.nav) > 0, Demo: a.prefs.Demo, Configured: a.device.Valid(), Random: a.prefs.Fixed == "", Selected: a.selected,
-		Query: a.query, Filter: a.filter, Problem: p, Notice: n, Auth: a.authStatus, Handle: a.handle, QR: a.qr, Server: a.device.URL, Confirmed: a.onlyVideo, HasMore: a.searchNext != "",
+		Query: a.query, Filter: a.filter, Problem: p, Notice: n, Auth: a.authStatus, Handle: a.handle, QR: a.qr, Server: a.device.URL, Confirmed: a.onlyVideo, HasMore: a.searchNext != "", LeftHand: a.prefs.LeftHand,
 		Rows: []nativeRow{}, Tracks: []nativeTrack{}}
 	if f := a.message; f != nil {
 		s.Feedback = f.text
@@ -497,6 +497,16 @@ func (a *nativeApp) action(kind, id string) {
 			if !a.prefs.Demo {
 				a.resumeAuth()
 			}
+		}
+		a.refresh()
+	case "hand":
+		if id != "right" && id != "left" {
+			return
+		}
+		old := a.prefs.LeftHand
+		a.prefs.LeftHand = id == "left"
+		if !a.save() {
+			a.prefs.LeftHand = old
 		}
 		a.refresh()
 	case "import-confirm":

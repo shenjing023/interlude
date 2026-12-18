@@ -77,13 +77,16 @@ func TestNativeFullMainFlow(t *testing.T) {
 	app.Press("id:row-player")
 	nativeView(t, app, "native-player")
 	app.Press("id:player-like")
-	app.Press("id:player-lyrics")
+	if len(app.Query("id:player-lyrics")) != 0 {
+		t.Fatal("removed bottom/top lyrics button should not appear on player")
+	}
+	app.Press("id:player-cover")
 	app.Find("id:lyric-0")
 	app.Press("id:lyric-1")
 	if m.p.position != 63*time.Second {
 		t.Fatalf("lyric seek: %v", m.p.position)
 	}
-	app.Press("id:back")
+	app.Press("id:player-lyrics-close")
 	app.Press("id:player-queue")
 	app.Find("id:page-queue")
 	app.Back()

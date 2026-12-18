@@ -30,6 +30,12 @@ var (
 	fullKey = core.NewKey[*nativeApp]("interlude.nativeApp", nil)
 )
 
+type hiddenScrollbar struct{}
+
+func (hiddenScrollbar) Scrollbar(_ *core.Scope, _ *core.Ref, _ bool) core.Node {
+	return core.View{}
+}
+
 // One navigation stack and one player are used by all themes, offline and connected.
 var nativeRoutes = []string{
 	"home", "list", "likes", "recent", "search", "result", "empty", "player", "lyrics", "queue",
@@ -56,7 +62,7 @@ type nativeScreen struct {
 	Prompt, QueueSize                                                                          int
 	Disabled                                                                                   []string
 	Route, Theme, Problem, Query, Filter, Notice, Selected, Playlist, Auth, Handle, QR, Server string
-	CanBack, Demo, Configured, Busy, Random, Confirmed, HasMore                                bool
+	CanBack, Demo, Configured, Busy, Random, Confirmed, HasMore, LeftHand                      bool
 	Rows                                                                                       []nativeRow
 	Tracks                                                                                     []nativeTrack
 }
@@ -68,8 +74,8 @@ type nativePlayback struct {
 	Problem            string
 }
 type nativePrefs struct {
-	Fixed                   catalog.Style
-	Demo, DemoSigned        bool
+	Fixed                     catalog.Style
+	Demo, DemoSigned, LeftHand bool
 	Disabled, Likes, Recent []string
 	Mixes                   []nativeCollection
 	Saved                   []nativeTrack
@@ -149,6 +155,9 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	a.loadSamples(theme)
 	cx.SetAppearance(core.AppearanceDark)
 	cx.SetStatusBar(core.StatusBarSetting{Foreground: core.StatusBarLight})
+	// Suppress native platform scrollbars globally across every Scroll/List view
+	// by providing a non-nil empty custom scrollbar node (see NSGo scrolling architecture).
+	cx.SetScrollbars(hiddenScrollbar{})
 	cx.Cleanup(func() { a.closeEdits(); a.cancel(); a.p.closePlayer() })
 	cx.OnMediaCommand(a.p.media)
 	cx.OnBackPress(a.back)
@@ -588,7 +597,8 @@ func init() {
 		"submit":       func(cx *core.Scope, kind, text, extra string) { fullKey.Use(cx).submit(kind, text, extra) },
 		"seek":         func(cx *core.Scope, fraction float64) { fullKey.Use(cx).seek(fraction) },
 		"toggle":       func(cx *core.Scope) { fullKey.Use(cx).toggle() },
-		"previous":     func(cx *core.Scope) { fullKey.Use(cx).p.media(core.MediaCommand{Kind: core.MediaPrevious}) },
-		"next":         func(cx *core.Scope) { fullKey.Use(cx).p.media(core.MediaCommand{Kind: core.MediaNext}) },
+		"previous":       func(cx *core.Scope) { fullKey.Use(cx).p.media(core.MediaCommand{Kind: core.MediaPrevious}) },
+		"next":           func(cx *core.Scope) { fullKey.Use(cx).p.media(core.MediaCommand{Kind: core.MediaNext}) },
+		"keyboardHeight": func(cx *core.Scope) float64 { return float64(cx.Env().KeyboardHeight()) },
 	})
 }
