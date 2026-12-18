@@ -19,8 +19,8 @@ const (
 	defaultInterfaceURL = "https://interface.music.163.com"
 	defaultUserAgent    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 	defaultAppVer       = "2.10.13"
-	maxPlaylistTracks   = 1000
-	songDetailBatchSize = 400
+	maxPlaylistTracks   = 200
+	songDetailBatchSize = 200
 )
 
 // Session holds the minimal NetEase Cloud Music credentials persisted locally.
@@ -58,6 +58,8 @@ type Playlist struct {
 	ID         string
 	Name       string
 	Subtitle   string
+	CoverURL   string
+	PlayCount  int64
 	TrackCount int
 	Creator    string
 	Subscribed bool
@@ -65,13 +67,14 @@ type Playlist struct {
 
 // Track describes a NetEase track item.
 type Track struct {
-	ID       string
-	Title    string
-	Artist   string
-	Album    string
-	Duration int // seconds
-	Fee      int // 0=free, 1=VIP, 4=paid album, 8=free low-quality
-	VIP      bool
+	ID          string
+	Title       string
+	Artist      string
+	Album       string
+	Duration    int // seconds
+	Fee         int // 0=free, 1=VIP, 4=paid album, 8=free low-quality
+	VIP         bool
+	Unavailable bool // true when privilege st < 0 (no copyright / greyed out)
 }
 
 // StreamURL describes a resolved playable audio URL for a NetEase track.
@@ -85,9 +88,26 @@ type StreamURL struct {
 
 // PlaylistDetail holds a playlist's metadata and resolved tracks.
 type PlaylistDetail struct {
-	ID     string
-	Name   string
-	Tracks []Track
+	ID         string
+	Name       string
+	CoverURL   string
+	TrackCount int
+	Truncated  bool
+	Tracks     []Track
+}
+
+func normalizeCoverURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if strings.HasPrefix(u, "http://") {
+		u = "https://" + strings.TrimPrefix(u, "http://")
+	}
+	if !strings.Contains(u, "?") {
+		u += "?param=300y300"
+	}
+	return u
 }
 
 // Client talks directly to NetEase Cloud Music HTTP endpoints without a gateway.
@@ -359,11 +379,13 @@ func (c *Client) UserPlaylists(ctx context.Context, sess Session, uid int64, lim
 	var res struct {
 		Code     int `json:"code"`
 		Playlist []struct {
-			ID         int64  `json:"id"`
-			Name       string `json:"name"`
-			TrackCount int    `json:"trackCount"`
-			Subscribed bool   `json:"subscribed"`
-			Creator    struct {
+			ID          int64   `json:"id"`
+			Name        string  `json:"name"`
+			CoverImgURL string  `json:"coverImgUrl"`
+			PlayCount   float64 `json:"playCount"`
+			TrackCount  int     `json:"trackCount"`
+			Subscribed  bool    `json:"subscribed"`
+			Creator     struct {
 				UserID   int64  `json:"userId"`
 				Nickname string `json:"nickname"`
 			} `json:"creator"`
@@ -388,6 +410,8 @@ func (c *Client) UserPlaylists(ctx context.Context, sess Session, uid int64, lim
 			ID:         strconv.FormatInt(p.ID, 10),
 			Name:       strings.TrimSpace(p.Name),
 			Subtitle:   sub,
+			CoverURL:   normalizeCoverURL(p.CoverImgURL),
+			PlayCount:  int64(p.PlayCount),
 			TrackCount: p.TrackCount,
 			Creator:    strings.TrimSpace(p.Creator.Nickname),
 			Subscribed: p.Subscribed,
@@ -396,10 +420,11 @@ func (c *Client) UserPlaylists(ctx context.Context, sess Session, uid int64, lim
 	return out, nil
 }
 
-// RecommendPlaylists returns personalized recommended playlists for the logged-in user.
+// RecommendPlaylists returns personalized recommended playlists when logged in,
+// or falls back to public recommended playlists (/weapi/personalized/playlist) when anonymous.
 func (c *Client) RecommendPlaylists(ctx context.Context, sess Session) ([]Playlist, error) {
 	if !sess.Valid() {
-		return nil, errors.New("请先登录网易云音乐")
+		return c.publicRecommendPlaylists(ctx)
 	}
 	body, _, err := c.postWEAPI(ctx, "/weapi/v1/discovery/recommend/resource", map[string]any{}, sess)
 	if err != nil {
@@ -408,10 +433,12 @@ func (c *Client) RecommendPlaylists(ctx context.Context, sess Session) ([]Playli
 	var res struct {
 		Code      int `json:"code"`
 		Recommend []struct {
-			ID         int64  `json:"id"`
-			Name       string `json:"name"`
-			TrackCount int    `json:"trackCount"`
-			Copywriter string `json:"copywriter"`
+			ID         int64   `json:"id"`
+			Name       string  `json:"name"`
+			PicURL     string  `json:"picUrl"`
+			Playcount  float64 `json:"playcount"`
+			TrackCount int     `json:"trackCount"`
+			Copywriter string  `json:"copywriter"`
 		} `json:"recommend"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
@@ -433,6 +460,55 @@ func (c *Client) RecommendPlaylists(ctx context.Context, sess Session) ([]Playli
 			ID:         strconv.FormatInt(p.ID, 10),
 			Name:       strings.TrimSpace(p.Name),
 			Subtitle:   sub,
+			CoverURL:   normalizeCoverURL(p.PicURL),
+			PlayCount:  int64(p.Playcount),
+			TrackCount: p.TrackCount,
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) publicRecommendPlaylists(ctx context.Context) ([]Playlist, error) {
+	body, _, err := c.postWEAPI(ctx, "/weapi/personalized/playlist", map[string]any{
+		"limit": 30,
+		"total": true,
+		"n":     1000,
+	}, Session{})
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Code   int `json:"code"`
+		Result []struct {
+			ID         int64   `json:"id"`
+			Name       string  `json:"name"`
+			PicURL     string  `json:"picUrl"`
+			PlayCount  float64 `json:"playCount"`
+			TrackCount int     `json:"trackCount"`
+			Copywriter string  `json:"copywriter"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return nil, errors.New("无法解析网易云推荐歌单")
+	}
+	if res.Code != 200 {
+		return nil, fmt.Errorf("获取推荐歌单失败（code=%d）", res.Code)
+	}
+	out := make([]Playlist, 0, len(res.Result))
+	for _, p := range res.Result {
+		if p.ID == 0 || strings.TrimSpace(p.Name) == "" {
+			continue
+		}
+		sub := strings.TrimSpace(p.Copywriter)
+		if sub == "" && p.TrackCount > 0 {
+			sub = fmt.Sprintf("%d 首", p.TrackCount)
+		}
+		out = append(out, Playlist{
+			ID:         strconv.FormatInt(p.ID, 10),
+			Name:       strings.TrimSpace(p.Name),
+			Subtitle:   sub,
+			CoverURL:   normalizeCoverURL(p.PicURL),
+			PlayCount:  int64(p.PlayCount),
 			TrackCount: p.TrackCount,
 		})
 	}
@@ -460,11 +536,11 @@ func (c *Client) DailySongs(ctx context.Context, sess Session) ([]Track, error) 
 	if res.Code != 200 {
 		return nil, fmt.Errorf("获取每日推荐失败（code=%d）", res.Code)
 	}
-	return convertSongs(res.Data.DailySongs), nil
+	return convertSongs(res.Data.DailySongs, nil), nil
 }
 
-// PlaylistTracks fetches a playlist's full track list, batching /weapi/v3/song/detail
-// when trackIds contains more items than the initial tracks array.
+// PlaylistTracks fetches a playlist's first-page track list (capped at maxPlaylistTracks),
+// batching /weapi/v3/song/detail when trackIds contains more items than the initial tracks array.
 func (c *Client) PlaylistTracks(ctx context.Context, sess Session, playlistID string) (PlaylistDetail, error) {
 	pid, err := strconv.ParseInt(strings.TrimSpace(playlistID), 10, 64)
 	if err != nil || pid <= 0 {
@@ -479,12 +555,15 @@ func (c *Client) PlaylistTracks(ctx context.Context, sess Session, playlistID st
 		return PlaylistDetail{}, err
 	}
 	var res struct {
-		Code     int `json:"code"`
-		Playlist *struct {
-			ID       int64     `json:"id"`
-			Name     string    `json:"name"`
-			Tracks   []rawSong `json:"tracks"`
-			TrackIDs []struct {
+		Code       int            `json:"code"`
+		Privileges []rawPrivilege `json:"privileges"`
+		Playlist   *struct {
+			ID          int64     `json:"id"`
+			Name        string    `json:"name"`
+			CoverImgURL string    `json:"coverImgUrl"`
+			TrackCount  int       `json:"trackCount"`
+			Tracks      []rawSong `json:"tracks"`
+			TrackIDs    []struct {
 				ID int64 `json:"id"`
 			} `json:"trackIds"`
 		} `json:"playlist"`
@@ -496,50 +575,57 @@ func (c *Client) PlaylistTracks(ctx context.Context, sess Session, playlistID st
 		return PlaylistDetail{}, fmt.Errorf("获取歌单详情失败（code=%d）", res.Code)
 	}
 
+	privMap := indexPrivileges(res.Privileges)
+	initial := convertSongs(res.Playlist.Tracks, privMap)
+	if len(initial) > maxPlaylistTracks {
+		initial = initial[:maxPlaylistTracks]
+	}
+	total := max(res.Playlist.TrackCount, len(res.Playlist.TrackIDs), len(initial))
 	detail := PlaylistDetail{
-		ID:     strconv.FormatInt(res.Playlist.ID, 10),
-		Name:   strings.TrimSpace(res.Playlist.Name),
-		Tracks: convertSongs(res.Playlist.Tracks),
+		ID:         strconv.FormatInt(res.Playlist.ID, 10),
+		Name:       strings.TrimSpace(res.Playlist.Name),
+		CoverURL:   normalizeCoverURL(res.Playlist.CoverImgURL),
+		TrackCount: total,
+		Tracks:     initial,
 	}
 
-	if len(res.Playlist.TrackIDs) <= len(detail.Tracks) {
-		return detail, nil
-	}
-
-	have := make(map[string]Track, len(detail.Tracks))
-	for _, t := range detail.Tracks {
-		have[t.ID] = t
-	}
-	var missing []int64
 	limit := min(len(res.Playlist.TrackIDs), maxPlaylistTracks)
-	for _, item := range res.Playlist.TrackIDs[:limit] {
-		if item.ID <= 0 {
-			continue
-		}
-		if _, ok := have[strconv.FormatInt(item.ID, 10)]; !ok {
-			missing = append(missing, item.ID)
-		}
-	}
-	for i := 0; i < len(missing); i += songDetailBatchSize {
-		end := min(i+songDetailBatchSize, len(missing))
-		extra, err := c.SongDetails(ctx, sess, missing[i:end])
-		if err != nil {
-			break
-		}
-		for _, t := range extra {
+	if limit > len(detail.Tracks) {
+		have := make(map[string]Track, len(detail.Tracks))
+		for _, t := range detail.Tracks {
 			have[t.ID] = t
 		}
-	}
+		var missing []int64
+		for _, item := range res.Playlist.TrackIDs[:limit] {
+			if item.ID <= 0 {
+				continue
+			}
+			if _, ok := have[strconv.FormatInt(item.ID, 10)]; !ok {
+				missing = append(missing, item.ID)
+			}
+		}
+		for i := 0; i < len(missing); i += songDetailBatchSize {
+			end := min(i+songDetailBatchSize, len(missing))
+			extra, err := c.SongDetails(ctx, sess, missing[i:end])
+			if err != nil {
+				break
+			}
+			for _, t := range extra {
+				have[t.ID] = t
+			}
+		}
 
-	ordered := make([]Track, 0, limit)
-	for _, item := range res.Playlist.TrackIDs[:limit] {
-		if t, ok := have[strconv.FormatInt(item.ID, 10)]; ok {
-			ordered = append(ordered, t)
+		ordered := make([]Track, 0, limit)
+		for _, item := range res.Playlist.TrackIDs[:limit] {
+			if t, ok := have[strconv.FormatInt(item.ID, 10)]; ok {
+				ordered = append(ordered, t)
+			}
+		}
+		if len(ordered) > 0 {
+			detail.Tracks = ordered
 		}
 	}
-	if len(ordered) > 0 {
-		detail.Tracks = ordered
-	}
+	detail.Truncated = detail.TrackCount > len(detail.Tracks)
 	return detail, nil
 }
 
@@ -568,8 +654,9 @@ func (c *Client) SongDetails(ctx context.Context, sess Session, ids []int64) ([]
 		return nil, err
 	}
 	var res struct {
-		Code  int       `json:"code"`
-		Songs []rawSong `json:"songs"`
+		Code       int            `json:"code"`
+		Songs      []rawSong      `json:"songs"`
+		Privileges []rawPrivilege `json:"privileges"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
 		return nil, errors.New("无法解析歌曲详情")
@@ -577,7 +664,7 @@ func (c *Client) SongDetails(ctx context.Context, sess Session, ids []int64) ([]
 	if res.Code != 200 {
 		return nil, fmt.Errorf("获取歌曲详情失败（code=%d）", res.Code)
 	}
-	return convertSongs(res.Songs), nil
+	return convertSongs(res.Songs, indexPrivileges(res.Privileges)), nil
 }
 
 // SearchSongs searches NetEase songs directly via /weapi/cloudsearch/get/web.
@@ -611,15 +698,21 @@ func (c *Client) SearchSongs(ctx context.Context, sess Session, query string, li
 	if res.Code != 200 {
 		return nil, fmt.Errorf("网易云搜索失败（code=%d）", res.Code)
 	}
-	return convertSongs(res.Result.Songs), nil
+	return convertSongs(res.Result.Songs, nil), nil
+}
+
+type rawPrivilege struct {
+	ID int64 `json:"id"`
+	ST int   `json:"st"`
 }
 
 type rawSong struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	DT   int    `json:"dt"` // milliseconds
-	Fee  int    `json:"fee"`
-	AR   []struct {
+	ID        int64         `json:"id"`
+	Name      string        `json:"name"`
+	DT        int           `json:"dt"` // milliseconds
+	Fee       int           `json:"fee"`
+	Privilege *rawPrivilege `json:"privilege"`
+	AR        []struct {
 		Name string `json:"name"`
 	} `json:"ar"`
 	AL struct {
@@ -627,7 +720,20 @@ type rawSong struct {
 	} `json:"al"`
 }
 
-func convertSongs(list []rawSong) []Track {
+func indexPrivileges(list []rawPrivilege) map[int64]rawPrivilege {
+	if len(list) == 0 {
+		return nil
+	}
+	m := make(map[int64]rawPrivilege, len(list))
+	for _, p := range list {
+		if p.ID > 0 {
+			m[p.ID] = p
+		}
+	}
+	return m
+}
+
+func convertSongs(list []rawSong, privs map[int64]rawPrivilege) []Track {
 	out := make([]Track, 0, len(list))
 	for _, s := range list {
 		if s.ID <= 0 || strings.TrimSpace(s.Name) == "" {
@@ -639,14 +745,21 @@ func convertSongs(list []rawSong) []Track {
 				artists = append(artists, name)
 			}
 		}
+		unavailable := false
+		if p, ok := privs[s.ID]; ok && p.ST < 0 {
+			unavailable = true
+		} else if s.Privilege != nil && s.Privilege.ST < 0 {
+			unavailable = true
+		}
 		out = append(out, Track{
-			ID:       strconv.FormatInt(s.ID, 10),
-			Title:    strings.TrimSpace(s.Name),
-			Artist:   strings.Join(artists, " / "),
-			Album:    strings.TrimSpace(s.AL.Name),
-			Duration: s.DT / 1000,
-			Fee:      s.Fee,
-			VIP:      s.Fee == 1,
+			ID:          strconv.FormatInt(s.ID, 10),
+			Title:       strings.TrimSpace(s.Name),
+			Artist:      strings.Join(artists, " / "),
+			Album:       strings.TrimSpace(s.AL.Name),
+			Duration:    s.DT / 1000,
+			Fee:         s.Fee,
+			VIP:         s.Fee == 1,
+			Unavailable: unavailable,
 		})
 	}
 	return out

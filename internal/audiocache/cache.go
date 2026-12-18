@@ -156,6 +156,12 @@ func (c *Cache) Put(key, ext string, r io.Reader, keepKey string) (string, error
 // Download fetches rawURL and stores it in the cache under key.
 // Concurrent downloads for the same key are deduplicated.
 func (c *Cache) Download(ctx context.Context, client *http.Client, key, rawURL, ext, keepKey string) (string, error) {
+	return c.DownloadWithHeaders(ctx, client, key, rawURL, ext, keepKey, nil)
+}
+
+// DownloadWithHeaders fetches rawURL with optional custom HTTP headers and
+// stores it in the cache under key.
+func (c *Cache) DownloadWithHeaders(ctx context.Context, client *http.Client, key, rawURL, ext, keepKey string, headers map[string]string) (string, error) {
 	if c == nil || c.dir == "" || key == "" || strings.TrimSpace(rawURL) == "" {
 		return "", nil
 	}
@@ -183,7 +189,12 @@ func (c *Cache) Download(ctx context.Context, client *http.Client, key, rawURL, 
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	for k, v := range headers {
+		if strings.TrimSpace(k) != "" && v != "" {
+			req.Header.Set(k, v)
+		}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err

@@ -64,21 +64,33 @@ func TestQRLoginAndPlaylistFlow(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 200,
 				"playlist": []map[string]any{
-					{"id": 1001, "name": "我喜欢的音乐", "trackCount": 2, "subscribed": false, "creator": map[string]any{"userId": 42, "nickname": "间奏听众"}},
+					{"id": 1001, "name": "我喜欢的音乐", "coverImgUrl": "http://example.invalid/cover/a.jpg", "playCount": 74893, "trackCount": 2, "subscribed": false, "creator": map[string]any{"userId": 42, "nickname": "间奏听众"}},
+				},
+			})
+		case "/weapi/personalized/playlist":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 200,
+				"result": []map[string]any{
+					{"id": 2001, "name": "深夜散步", "picUrl": "http://example.invalid/cover/b.jpg", "playCount": 5310000, "trackCount": 32, "copywriter": "编辑推荐"},
 				},
 			})
 		case "/weapi/v6/playlist/detail":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 200,
+				"privileges": []map[string]any{
+					{"id": 501, "st": 0},
+				},
 				"playlist": map[string]any{
-					"id":   1001,
-					"name": "我喜欢的音乐",
+					"id":         1001,
+					"name":       "我喜欢的音乐",
+					"trackCount": 3,
 					"tracks": []map[string]any{
 						{"id": 501, "name": "雨夜微光", "dt": 215000, "fee": 0, "ar": []map[string]any{{"name": "林间"}}},
 					},
 					"trackIds": []map[string]any{
 						{"id": 501},
 						{"id": 502},
+						{"id": 503},
 					},
 				},
 			})
@@ -88,6 +100,11 @@ func TestQRLoginAndPlaylistFlow(t *testing.T) {
 				"code": 200,
 				"songs": []map[string]any{
 					{"id": 502, "name": "雾窗慢板", "dt": 180000, "fee": 1, "ar": []map[string]any{{"name": "远山"}}},
+					{"id": 503, "name": "无版权曲目", "dt": 160000, "fee": 0, "ar": []map[string]any{{"name": "旧日"}}},
+				},
+				"privileges": []map[string]any{
+					{"id": 502, "st": 0},
+					{"id": 503, "st": -200},
 				},
 			})
 		case "/weapi/song/enhance/player/url/v1":
@@ -155,19 +172,24 @@ func TestQRLoginAndPlaylistFlow(t *testing.T) {
 	}
 
 	lists, err := client.UserPlaylists(ctx, st.Session, acc.UserID, 50, 0)
-	if err != nil || len(lists) != 1 || lists[0].ID != "1001" {
+	if err != nil || len(lists) != 1 || lists[0].ID != "1001" || lists[0].CoverURL != "https://example.invalid/cover/a.jpg?param=300y300" || lists[0].PlayCount != 74893 {
 		t.Fatalf("UserPlaylists: err=%v lists=%+v", err, lists)
+	}
+
+	pubRecs, err := client.RecommendPlaylists(ctx, Session{})
+	if err != nil || len(pubRecs) != 1 || pubRecs[0].ID != "2001" || pubRecs[0].CoverURL != "https://example.invalid/cover/b.jpg?param=300y300" || pubRecs[0].PlayCount != 5310000 {
+		t.Fatalf("anonymous RecommendPlaylists: err=%v recs=%+v", err, pubRecs)
 	}
 
 	detail, err := client.PlaylistTracks(ctx, st.Session, "1001")
 	if err != nil {
 		t.Fatalf("PlaylistTracks: %v", err)
 	}
-	if !detailBatched || len(detail.Tracks) != 2 || detail.Tracks[1].ID != "502" {
-		t.Fatalf("expected batched full playlist, batched=%v tracks=%+v", detailBatched, detail.Tracks)
+	if !detailBatched || len(detail.Tracks) != 3 || detail.Tracks[1].ID != "502" || detail.TrackCount != 3 || detail.Truncated {
+		t.Fatalf("expected batched full playlist, batched=%v detail=%+v", detailBatched, detail)
 	}
-	if detail.Tracks[0].VIP || !detail.Tracks[1].VIP {
-		t.Fatalf("expected track 0 free and track 1 VIP, got %+v", detail.Tracks)
+	if detail.Tracks[0].VIP || !detail.Tracks[1].VIP || detail.Tracks[0].Unavailable || !detail.Tracks[2].Unavailable {
+		t.Fatalf("unexpected VIP/Unavailable flags: %+v", detail.Tracks)
 	}
 
 	stream, err := client.SongURL(ctx, st.Session, "502", "exhigh")
