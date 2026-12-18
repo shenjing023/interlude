@@ -1,13 +1,14 @@
 name: 间奏
 id: com.shenjing023.interlude.native
-version: 0.8.4
-build_number: 23
+version: 0.8.8
+build_number: 30
 icon:
   png: assets/Icon.png
 launch_screen:
   background: "#0B0D0F"
 android:
   media_playback: true
+  loopback_cleartext: true
 mobile:
   exclude_resources:
     # The approved serif font is bundled by the compiled TSX import.

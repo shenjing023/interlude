@@ -1,7 +1,9 @@
 param(
     [switch]$Release,
     [switch]$NoInstall,
-    [switch]$NoBump
+    [switch]$NoBump,
+    [ValidateSet("patch", "minor", "major", "build", "none")]
+    [string]$Bump = "patch"
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,6 +18,8 @@ $yaml = [System.IO.File]::ReadAllText($yamlPath, $utf8)
 $version = ""
 if ($yaml -match '(?m)^version:\s*([^\r\n#]+)') {
     $version = $Matches[1].Trim()
+} else {
+    throw "未在 nsgo.yaml 中找到 version"
 }
 
 $buildNum = 0
@@ -25,13 +29,31 @@ if ($yaml -match '(?m)^build_number:\s*(\d+)') {
     throw "未在 nsgo.yaml 中找到 build_number"
 }
 
-if (-not $NoBump) {
+if (-not $NoBump -and $Bump -ne "none") {
     $buildNum++
     $yaml = [regex]::Replace($yaml, '(?m)^(build_number:\s*)\d+', "`${1}$buildNum")
+
+    if ($Bump -ne "build") {
+        if ($version -match '^(\d+)\.(\d+)\.(\d+)$') {
+            $maj = [int]$Matches[1]
+            $min = [int]$Matches[2]
+            $pat = [int]$Matches[3]
+            switch ($Bump) {
+                "major" { $maj++; $min = 0; $pat = 0 }
+                "minor" { $min++; $pat = 0 }
+                default { $pat++ }
+            }
+            $version = "$maj.$min.$pat"
+            $yaml = [regex]::Replace($yaml, '(?m)^(version:\s*)[^\r\n#]+', "`${1}$version")
+        } else {
+            throw "version 格式不是 major.minor.patch：$version"
+        }
+    }
+
     [System.IO.File]::WriteAllText($yamlPath, $yaml, $utf8)
-    Write-Host ">> build_number 已递增为 $buildNum (version $version)" -ForegroundColor Cyan
+    Write-Host ">> 版本已递增为 v$version (build $buildNum)" -ForegroundColor Cyan
 } else {
-    Write-Host ">> 使用当前 build_number=$buildNum (version $version)" -ForegroundColor Cyan
+    Write-Host ">> 使用当前版本 v$version (build $buildNum)" -ForegroundColor Cyan
 }
 
 $argsList = @("tool", "nsgo", "build", "-target", "android_arm64")
