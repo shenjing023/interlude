@@ -5,8 +5,8 @@ go 1.27.5
 require (
 	github.com/Eyevinn/mp4ff v0.56.0
 	github.com/evanw/esbuild v0.28.2
-	github.com/nsgo-dev/nsgo v0.6.1-nightly.20261216
-	github.com/nsgo-dev/nsgo-tsx v0.1.1-0.20261216025437-e93ac992d062
+	github.com/nsgo-dev/nsgo v0.7.1-nightly.20261217.0.20261218093444-473499d60c0f
+	github.com/nsgo-dev/nsgo-tsx v0.2.0
 	golang.org/x/time v0.16.0
 	rsc.io/qr v0.2.0
 )
