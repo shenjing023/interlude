@@ -1,17 +1,12 @@
 import { Canvas, Image, Text, View } from "nsgo";
-import type { ViewStyle } from "nsgo";
 import { action } from "interlude/full";
 import type { nativeTrack, nativeRow, nativeScreen } from "interlude/full";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
 import inkFamily from "../resources/fonts/sun-ink.woff";
 import { paintHorizonMist, singleTheme } from "./themes";
-
-export const dark="#0B0D0F", card="#13171C", edge="rgba(255,255,255,0.08)", hairline="#171B21", paper="#E8E6DF", ash="#868C95";
-export const row:ViewStyle={flexDirection:"row",alignItems:"center",justifyContent:"space-between"};
-export function tint(_key?:string){
- return singleTheme.accent;
-}
+import { ash, card, dark, edge, formatTime, hairline, paper, row } from "./tokens";
+export { ash, card, dark, edge, hairline, paper, row, tint } from "./tokens";
 export function Btn(p:{id?:string;label:string;run:()=>void;strong?:boolean;on?:boolean;shade?:string;flat?:boolean}){
  const pick=()=>p.shade||singleTheme.accent;
  return <View testID={p.id} role="button" accessible={true} focusable={true} accessibilityLabel={p.label} onPress={p.run}
@@ -95,10 +90,7 @@ export function PlaylistGrid(p:{items:nativeRow[];accent:string}){
   </View>)}
  </View>;
 }
-function time(sec:number){
- const n=Math.max(0,Math.floor(sec||0));
- return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
-}
+
 export function Track(p:{data:nativeTrack;index:number;queue?:boolean;queueEditable?:boolean;current?:boolean;readOnly?:boolean;accent:string}){
  const d=()=>p.data, id=()=>d().id||"";
  const unavailable=()=>d().playable===false;
@@ -125,7 +117,7 @@ export function Track(p:{data:nativeTrack;index:number;queue?:boolean;queueEdita
     <Text style={{color:ash,fontSize:12.5,numberOfLines:1}}>{[d().artist,unavailable()?"暂无版权":d().note].filter(Boolean).join(" · ")}</Text>
    </View>
    {!!d().liked&&<Icon glyph="heart" size={14} tint={p.accent} filled={true}/>}
-   {!!d().seconds&&<Text style={{fontSize:11.5,color:"#6E747D",fontFamily:"monospace"}}>{time(d().seconds)}</Text>}
+   {!!d().seconds&&<Text style={{fontSize:11.5,color:"#6E747D",fontFamily:"monospace"}}>{formatTime(d().seconds)}</Text>}
   </View>
   {!p.readOnly&&(p.queue&&p.current?<Text style={{width:44,textAlign:"center",fontSize:12,fontWeight:"600",color:p.accent}}>当前</Text>:
    p.queue&&!canDrop()?null:

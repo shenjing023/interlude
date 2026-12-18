@@ -3,7 +3,8 @@ import { Input } from "nsgo/base";
 import type { YNode } from "nsgo";
 import { action, nav, submit } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
-import { Btn, Caption, Note, Track, dark, row, paper, ash } from "./LibraryUI";
+import { Btn, Caption, Note, Track } from "./LibraryUI";
+import { ash, dark, paper, row } from "./tokens";
 import { Icon } from "./icons";
 import inkFamily from "../resources/fonts/sun-ink.woff";
 

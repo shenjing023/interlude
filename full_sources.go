@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shenjing023/interlude/internal/source"
 	"rsc.io/qr"
 )
 
@@ -89,19 +90,6 @@ func normalizeSearchFilter(raw string) string {
 	}
 }
 
-func sourceLabel(source string) string {
-	switch source {
-	case "netease":
-		return "网易云"
-	case "bilibili":
-		return "B站"
-	case "youtube":
-		return "YouTube"
-	default:
-		return source
-	}
-}
-
 func (a *nativeApp) resetSearch() {
 	a.searchEpoch++
 	a.searchBusy = false
@@ -121,15 +109,14 @@ func (a *nativeApp) search(raw, filter string, _ bool) {
 		a.fail("搜索词过长")
 		return
 	}
-	f := normalizeSearchFilter(filter)
-	var sources []string
-	if f == "all" {
-		sources = []string{"netease", "bilibili", "youtube"}
-	} else {
-		sources = []string{f}
+	f := a.sources.NormalizeFilter(filter)
+	targets := a.sources.Targets(f)
+	if len(targets) == 0 {
+		a.fail("暂无可用音源")
+		return
 	}
 	limit := 25
-	if len(sources) > 1 {
+	if len(targets) > 1 {
 		limit = 15
 	}
 
@@ -138,7 +125,7 @@ func (a *nativeApp) search(raw, filter string, _ bool) {
 	a.searchRows = nil
 	a.searchErrs = nil
 	a.query, a.filter = q, f
-	a.searchPending = len(sources)
+	a.searchPending = len(targets)
 	a.searchBusy = true
 	a.problem = ""
 	a.notice = ""
@@ -149,80 +136,31 @@ func (a *nativeApp) search(raw, filter string, _ bool) {
 	}
 	a.refresh()
 
-	sess := a.ncmSession
-	for _, src := range sources {
-		source := src
+	for _, src := range targets {
+		provider := src
 		go func() {
-			var (
-				items []nativeTrack
-				err   error
-			)
-			switch source {
-			case "netease":
-				if a.ncm != nil {
-					tracks, e := a.ncm.SearchSongs(a.ctx, sess, q, limit)
-					err = e
-					for _, t := range tracks {
-						items = append(items, nativeTrack{
-							ID:       "r:netease:" + t.ID,
-							Title:    t.Title,
-							Artist:   t.Artist,
-							Source:   "netease",
-							Note:     neteaseNote(t.Album),
-							Seconds:  t.Duration,
-							Playable: true,
-							VIP:      t.VIP,
-						})
-					}
-				}
-			case "bilibili":
-				if a.bili != nil {
-					tracks, e := a.bili.SearchAudio(a.ctx, q, limit)
-					err = e
-					for _, t := range tracks {
-						items = append(items, nativeTrack{
-							ID:       "r:bilibili:" + t.BVID,
-							Title:    t.Title,
-							Artist:   t.Author,
-							Source:   "bilibili",
-							Note:     "B站",
-							Seconds:  t.Duration,
-							Playable: true,
-						})
-					}
-				}
-			case "youtube":
-				if a.yt != nil {
-					tracks, e := a.yt.SearchAudio(a.ctx, q, limit)
-					err = e
-					for _, t := range tracks {
-						items = append(items, nativeTrack{
-							ID:       "r:youtube:" + t.VideoID,
-							Title:    t.Title,
-							Artist:   t.Author,
-							Source:   "youtube",
-							Note:     "YouTube",
-							Seconds:  t.Duration,
-							Playable: true,
-						})
-					}
-				}
+			found, err := provider.Search(a.ctx, q, limit)
+			items := make([]nativeTrack, 0, len(found))
+			for _, t := range found {
+				items = append(items, nativeTrack{
+					ID:       t.ID,
+					Title:    t.Title,
+					Artist:   t.Artist,
+					Source:   t.Source,
+					Note:     t.Note,
+					Seconds:  t.Seconds,
+					Playable: t.Playable,
+					VIP:      t.VIP,
+				})
 			}
 			a.cx.Post(func() {
-				a.finishSourceSearch(epoch, q, f, source, items, err)
+				a.finishSourceSearch(epoch, q, f, provider.Key(), items, err)
 			})
 		}()
 	}
 }
 
-func neteaseNote(album string) string {
-	if s := strings.TrimSpace(album); s != "" {
-		return "网易云 · " + s
-	}
-	return "网易云音乐"
-}
-
-func (a *nativeApp) finishSourceSearch(epoch uint64, q, filter, source string, items []nativeTrack, err error) {
+func (a *nativeApp) finishSourceSearch(epoch uint64, q, filter, srcKey string, items []nativeTrack, err error) {
 	if epoch != a.searchEpoch || a.query != q || a.filter != filter {
 		return
 	}
@@ -232,8 +170,9 @@ func (a *nativeApp) finishSourceSearch(epoch uint64, q, filter, source string, i
 			a.searchRows = append(a.searchRows, item)
 		}
 	}
+	a.pruneRemoteCaches()
 	if err != nil {
-		label := sourceLabel(source)
+		label := a.sources.Label(srcKey)
 		if !slices.Contains(a.searchErrs, label) {
 			a.searchErrs = append(a.searchErrs, label)
 		}
@@ -265,41 +204,37 @@ func (a *nativeApp) finishSourceSearch(epoch uint64, q, filter, source string, i
 }
 
 func (a *nativeApp) playRemoteTrack(id string, openPlayer bool, advanceDir int) {
-	switch a.sourceFor(id) {
-	case "netease":
-		a.playNeteaseTrack(id, openPlayer, advanceDir)
-	case "bilibili":
-		a.playBilibiliTrack(id, openPlayer, advanceDir)
-	case "youtube":
-		a.playYouTubeTrack(id, openPlayer, advanceDir)
-	default:
+	srcKey, rawID, ok := source.ParseID(id)
+	if !ok || a.sources == nil {
 		a.fail("暂不支持播放该曲目")
+		return
 	}
-}
+	provider, exists := a.sources.Get(srcKey)
+	if !exists {
+		a.fail("暂不支持播放该曲目")
+		return
+	}
+	if a.tryPlayCached(id, provider, rawID, openPlayer) {
+		return
+	}
 
-func (a *nativeApp) playBilibiliTrack(id string, openPlayer bool, advanceDir int) {
-	bvid, ok := strings.CutPrefix(id, "r:bilibili:")
-	if !ok || bvid == "" || a.bili == nil {
-		return
-	}
-	if a.tryPlayCached(id, "bilibili", openPlayer) {
-		return
-	}
 	a.playEpoch++
 	epoch := a.playEpoch
 	a.problem = ""
-	a.notice = "正在获取 B 站音源…"
+	a.notice = "正在获取" + provider.Label() + "音源…"
 	a.refresh()
 	go func() {
-		st, err := a.bili.AudioURL(a.ctx, bvid)
+		st, err := provider.Resolve(a.ctx, rawID)
 		a.cx.Post(func() {
 			if epoch != a.playEpoch {
 				return
 			}
 			a.notice = ""
 			if err != nil || st.URL == "" {
-				msg := "暂时无法获取该 B 站音频流"
-				if err != nil {
+				msg := "暂时无法获取该" + provider.Label() + "音频流"
+				if t, found := a.track(id); found && t.VIP && srcKey == "netease" {
+					msg = "该曲目为网易云 VIP 专享，当前账号暂无播放权限"
+				} else if err != nil {
 					msg = err.Error()
 				}
 				a.fail(msg)
@@ -309,52 +244,21 @@ func (a *nativeApp) playBilibiliTrack(id string, openPlayer bool, advanceDir int
 				}
 				return
 			}
-			a.finishRemotePlay(id, "bilibili", st.URL, st.Ext, st.Headers, st.Duration, 45*time.Minute, openPlayer)
+			ttl := st.TTL
+			if ttl <= 0 {
+				ttl = 20 * time.Minute
+			}
+			a.finishRemotePlay(id, provider, rawID, st, ttl, openPlayer)
 		})
 	}()
 }
 
-func (a *nativeApp) playYouTubeTrack(id string, openPlayer bool, advanceDir int) {
-	videoID, ok := strings.CutPrefix(id, "r:youtube:")
-	if !ok || videoID == "" || a.yt == nil {
-		return
-	}
-	if a.tryPlayCached(id, "youtube", openPlayer) {
-		return
-	}
-	a.playEpoch++
-	epoch := a.playEpoch
-	a.problem = ""
-	a.notice = "正在获取 YouTube 音源…"
-	a.refresh()
-	go func() {
-		st, err := a.yt.AudioURL(a.ctx, videoID)
-		a.cx.Post(func() {
-			if epoch != a.playEpoch {
-				return
-			}
-			a.notice = ""
-			if err != nil || st.URL == "" {
-				msg := "暂时无法获取该 YouTube 音频流"
-				if err != nil {
-					msg = err.Error()
-				}
-				a.fail(msg)
-				if advanceDir != 0 {
-					a.p.set(false)
-					a.updatePlayer(msg)
-				}
-				return
-			}
-			a.finishRemotePlay(id, "youtube", st.URL, st.Ext, st.Headers, st.Duration, 30*time.Minute, openPlayer)
-		})
-	}()
-}
-
-func (a *nativeApp) tryPlayCached(id, source string, openPlayer bool) bool {
+func (a *nativeApp) tryPlayCached(id string, provider source.AudioSource, rawID string, openPlayer bool) bool {
+	srcKey := provider.Key()
 	if a.cache != nil {
 		if _, cached := a.cache.Path(id); cached {
-			if a.assign(id, source, true, true) {
+			if a.assign(id, srcKey, true, true) {
+				a.ensureLyrics(id, provider, rawID)
 				if openPlayer {
 					a.navTo("player")
 				}
@@ -365,8 +269,13 @@ func (a *nativeApp) tryPlayCached(id, source string, openPlayer bool) bool {
 		}
 	}
 	if st, cached := a.remoteURL[id]; cached && st.url != "" && time.Now().Before(st.expires) {
-		if a.assign(id, source, true, true) {
-			a.cacheRemoteTrack(id, st.url, st.ext, st.headers)
+		if a.assign(id, srcKey, true, true) {
+			a.ensureLyrics(id, provider, rawID)
+			if !st.trial {
+				a.cacheRemoteTrack(id, st.url, st.ext, st.headers)
+			} else {
+				a.notice = "当前为 VIP 试听片段"
+			}
 			if openPlayer {
 				a.navTo("player")
 			}
@@ -378,25 +287,74 @@ func (a *nativeApp) tryPlayCached(id, source string, openPlayer bool) bool {
 	return false
 }
 
-func (a *nativeApp) finishRemotePlay(id, source, rawURL, ext string, headers map[string]string, dur int, ttl time.Duration, openPlayer bool) {
+func (a *nativeApp) finishRemotePlay(id string, provider source.AudioSource, rawID string, st source.Stream, ttl time.Duration, openPlayer bool) {
+	srcKey := provider.Key()
 	a.remoteURL[id] = cachedNeteaseStream{
-		url:     rawURL,
-		ext:     ext,
-		headers: headers,
+		url:     st.URL,
+		ext:     st.Ext,
+		headers: st.Headers,
+		trial:   st.Trial,
 		expires: time.Now().Add(ttl),
 	}
-	if t, exists := a.remoteTrack[id]; exists && dur > 0 && t.Seconds == 0 {
-		t.Seconds = dur
+	if t, exists := a.remoteTrack[id]; exists {
+		if st.Duration > 0 && t.Seconds == 0 {
+			t.Seconds = st.Duration
+		}
+		if st.Trial && !strings.Contains(t.Note, "试听") {
+			t.Note = t.Note + " · 试听"
+		}
 		a.remoteTrack[id] = t
 	}
-	if !a.assign(id, source, true, true) {
-		a.fail("无法开始播放这首音频")
+	if !a.assign(id, srcKey, true, true) {
+		a.fail("无法开始播放这首" + provider.Label() + "音频")
 		return
 	}
-	a.cacheRemoteTrack(id, rawURL, ext, headers)
+	a.ensureLyrics(id, provider, rawID)
+	if !st.Trial {
+		a.cacheRemoteTrack(id, st.URL, st.Ext, st.Headers)
+	} else {
+		a.notice = "当前为 VIP 试听片段"
+	}
 	if openPlayer {
 		a.navTo("player")
 	}
 	a.updatePlayer("")
 	a.refresh()
+}
+
+func (a *nativeApp) ensureLyricsFor(id string) {
+	if a.sources == nil {
+		return
+	}
+	if srcKey, rawID, ok := source.ParseID(id); ok {
+		if provider, exists := a.sources.Get(srcKey); exists {
+			a.ensureLyrics(id, provider, rawID)
+		}
+	}
+}
+
+func (a *nativeApp) ensureLyrics(id string, provider source.AudioSource, rawID string) {
+	lp, ok := provider.(source.LyricProvider)
+	if !ok || rawID == "" {
+		return
+	}
+	if _, exists := a.remoteLyrics[id]; exists {
+		return
+	}
+	go func() {
+		lines, err := lp.Lyrics(a.ctx, rawID)
+		if err != nil {
+			return
+		}
+		out := make([]nativeLyric, 0, len(lines))
+		for _, l := range lines {
+			out = append(out, nativeLyric{Time: l.Time, Text: l.Text})
+		}
+		a.cx.Post(func() {
+			a.remoteLyrics[id] = out
+			if a.current == id {
+				a.updatePlayer("")
+			}
+		})
+	}()
 }

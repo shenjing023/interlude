@@ -1,0 +1,121 @@
+import { Canvas, Text, View, computed } from "nsgo";
+import { action, nav, readPlayback, toggle } from "interlude/full";
+import type { nativeScreen } from "interlude/full";
+import { Icon } from "../icons";
+import { ash, colors, row } from "../tokens";
+
+export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
+  const v = computed(() => readPlayback());
+  const fraction = computed(() => (v().duration > 0 ? Math.min(1, Math.max(0, v().position / v().duration)) : 0));
+  const left = () => !!p.s.leftHand;
+
+  return (
+    <View
+      style={{
+        ...row,
+        flexDirection: left() ? "row-reverse" : "row",
+        marginHorizontal: 16,
+        marginBottom: 8,
+        paddingLeft: left() ? 8 : 12,
+        paddingRight: left() ? 12 : 8,
+        minHeight: 62,
+        backgroundColor: "rgba(20,25,31,0.94)",
+        borderWidth: 1,
+        borderColor: "rgba(255,255,255,0.10)",
+        borderRadius: 22,
+        overflow: "hidden",
+        gap: 2,
+      }}
+    >
+      <View
+        testID="mini-open"
+        role="button"
+        accessible={true}
+        focusable={true}
+        accessibilityLabel={"打开播放器：" + v().track.title}
+        onPress={() => nav("player")}
+        style={{
+          ...row,
+          flexDirection: left() ? "row-reverse" : "row",
+          justifyContent: "flex-start",
+          flex: 1,
+          minHeight: 54,
+          gap: 12,
+        }}
+        pressedStyle={{ opacity: 0.72 }}
+        focusVisibleStyle={{ borderWidth: 1, borderColor: p.accent }}
+      >
+        <View
+          style={{
+            backgroundColor: "rgba(123,181,183,0.12)",
+            borderWidth: 1,
+            borderColor: "rgba(123,181,183,0.22)",
+            width: 42,
+            height: 42,
+            borderRadius: 13,
+            justifyContent: "center",
+            alignItems: "center",
+          }}
+        >
+          <Icon glyph={v().playing ? "sound" : "album"} tint={p.accent} size={20} />
+        </View>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={{ color: colors.paperBright, fontSize: 14.5, fontWeight: "600", numberOfLines: 1 }}>
+            {v().track.title || "暂无曲目"}
+          </Text>
+          <Text style={{ color: ash, fontSize: 11.5, numberOfLines: 1 }}>
+            {v().problem
+              ? "播放失败 · 点开重试"
+              : [v().playing ? "播放中" : "已暂停", v().track.artist].filter(Boolean).join(" · ")}
+          </Text>
+        </View>
+      </View>
+
+      <View
+        testID="mini-toggle"
+        role="button"
+        accessible={true}
+        focusable={true}
+        accessibilityLabel={v().playing ? "暂停" : "播放"}
+        onPress={toggle}
+        style={{
+          width: 42,
+          height: 42,
+          borderRadius: 21,
+          backgroundColor: "rgba(255,255,255,0.06)",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+        pressedStyle={{ opacity: 0.7 }}
+        focusVisibleStyle={{ borderWidth: 1, borderColor: p.accent }}
+      >
+        <Icon glyph="power" tint={colors.paperBright} size={18} fold={v().playing ? 1 : 0} />
+      </View>
+
+      <View
+        testID="mini-queue"
+        role="button"
+        accessible={true}
+        focusable={true}
+        accessibilityLabel={"播放队列，" + p.s.queueSize + " 首"}
+        onPress={() => action("open-queue", "")}
+        style={{ width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" }}
+        pressedStyle={{ opacity: 0.7 }}
+        focusVisibleStyle={{ borderWidth: 1, borderColor: p.accent }}
+      >
+        <Icon glyph="queue" tint="#AEB4BC" size={19} />
+      </View>
+
+      <Canvas
+        testID="mini-progress"
+        style={{ position: "absolute", left: 18, right: 18, bottom: 0, height: 2, pointerEvents: "none" }}
+        draw={(c, b) => {
+          c.fillStyle = "rgba(255,255,255,0.08)";
+          c.fillRect(0, 0, b.width, b.height);
+          c.fillStyle = p.accent;
+          c.fillRect(0, 0, b.width * fraction(), b.height);
+        }}
+      />
+    </View>
+  );
+}

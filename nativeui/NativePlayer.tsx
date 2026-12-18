@@ -1,99 +1,11 @@
-import { Animated, Canvas, Scroll, Text, View, cleanup, computed, effect, lifecycle, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
-import type { GestureResponderEvent, KeyEvent, Size, ViewStyle, YNode } from "nsgo";
+import { Animated, Canvas, Text, View, cleanup, computed, effect, lifecycle, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
+import type { GestureResponderEvent, KeyEvent, Size, YNode } from "nsgo";
 import { action, next, previous, readPlayback, seek, toggle } from "interlude/full";
-import { Icon } from "./icons";
-import type { Glyph } from "./icons";
 import { paintArtwork } from "./artwork";
 import { clamp, mistToneFor, singleTheme } from "./themes";
-
-const fill: ViewStyle = { position: "absolute", left: 0, right: 0, bottom: 0, top: 0 };
-const row: ViewStyle = { flexDirection: "row", alignItems: "center", justifyContent: "space-between" };
-
-function time(seconds: number) {
-  const n = Math.max(0, Math.floor(seconds || 0));
-  return String(Math.floor(n / 60)).padStart(2, "0") + ":" + String(n % 60).padStart(2, "0");
-}
-
-function DeckIconBtn(p: {
-  id: string;
-  label: string;
-  glyph: Glyph;
-  action: () => void;
-  tint: string;
-  size?: number;
-}) {
-  return (
-    <View
-      testID={"player-" + p.id}
-      role="button"
-      accessible={true}
-      focusable={true}
-      accessibilityLabel={p.label}
-      onPress={p.action}
-      style={{
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        justifyContent: "center",
-        alignItems: "center",
-      }}
-      pressedStyle={{ opacity: 0.55, backgroundColor: "rgba(255,255,255,0.08)" }}
-      focusVisibleStyle={{ borderWidth: 1, borderColor: p.tint }}
-    >
-      <Icon glyph={p.glyph} tint={p.tint} size={p.size ?? 21} />
-    </View>
-  );
-}
-
-function LyricRow(p: {
-  index: number;
-  text: string;
-  time: number;
-  activeIdx: () => number;
-  onMeasure: (i: number, y: number, h: number) => void;
-  onTap: (i: number, time: number, isActive: boolean) => void;
-}) {
-  return (
-    <View
-      testID={"lyric-" + p.index}
-      role="button"
-      accessible={true}
-      focusable={true}
-      accessibilityLabel={p.text}
-      onLayout={({ bounds }) => {
-        const y = bounds?.origin?.y ?? 0;
-        const h = bounds?.size?.height ?? 44;
-        p.onMeasure(p.index, y, h);
-      }}
-      onPress={() => p.onTap(p.index, p.time, p.activeIdx() === p.index)}
-      pressedStyle={{ opacity: 0.7 }}
-      style={{
-        alignSelf: "center",
-        paddingHorizontal: 12,
-        paddingVertical: p.activeIdx() === p.index ? 6 : 4,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <Text
-        style={{
-          textAlign: "center",
-          color:
-            p.activeIdx() === p.index
-              ? "#F6F4EC"
-              : Math.abs(p.index - p.activeIdx()) === 1
-                ? "rgba(232,230,223,0.48)"
-                : "rgba(232,230,223,0.22)",
-          fontSize: p.activeIdx() === p.index ? 22 : Math.abs(p.index - p.activeIdx()) === 1 ? 16 : 15,
-          fontWeight: p.activeIdx() === p.index ? "700" : "500",
-          lineHeight: p.activeIdx() === p.index ? 32 : 24,
-        }}
-      >
-        {p.text}
-      </Text>
-    </View>
-  );
-}
+import { LyricsOverlay } from "./player/LyricsOverlay";
+import { PlayerControls } from "./player/PlayerControls";
+import { fill } from "./tokens";
 
 export function NativePlayer(p: { theme: string; family: string; hasFeedback?: boolean; leftHand?: boolean }) {
   const v = computed(() => readPlayback());
@@ -333,6 +245,14 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
     }
   }
 
+  function togglePlay() {
+    toggle();
+    if (!reduceMotion()) {
+      pulse?.stop();
+      pulse = Animated.tween({ from: 1, toValue: 0, duration: 540, easing: "easeOut" }, tapSpark.set);
+    }
+  }
+
   return (
     <View testID="native-player" style={{ flex: 1, backgroundColor: singleTheme.bg }} onLayout={({ bounds }) => size.set(bounds.size)}>
       {/* Full-bleed Horizon Mist ambient canvas */}
@@ -376,334 +296,47 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
         onResponderTerminate={(e) => end(e, true)}
       />
 
-      {/* Inline synchronized lyrics stage with smooth fade + vertical drift */}
+      {/* Inline synchronized lyrics stage */}
       {lyricsMounted() && (
-        <View
-          testID={showLyrics() ? "player-lyrics-stage" : undefined}
-          role="button"
-          accessible={showLyrics()}
-          accessibilityLabel="隐藏歌词"
-          onPress={closeLyricsView}
-          style={{
-            position: "absolute",
-            top: Math.round((1 - lyricsProgress()) * 18),
-            left: 0,
-            right: 0,
-            bottom: 268 + insets().bottom - Math.round((1 - lyricsProgress()) * 18),
-            paddingTop: Math.max(44, insets().top + 8),
-            opacity: lyricsProgress(),
-            pointerEvents: showLyrics() ? "auto" : "none",
+        <LyricsOverlay
+          open={showLyrics()}
+          progress={lyricsProgress()}
+          height={lyricsHeight()}
+          lyrics={lyricsList()}
+          activeIdx={activeLyricIdx}
+          onRef={(node) => {
+            lyricPane = node;
           }}
-        >
-          <Canvas
-            style={{ ...fill, pointerEvents: "none" }}
-            draw={(c, b) => {
-              const g = c.createLinearGradient(0, 0, 0, b.height);
-              g.addColorStop(0, "rgba(11,13,15,0.88)");
-              g.addColorStop(0.18, "rgba(11,13,15,0.74)");
-              g.addColorStop(0.82, "rgba(11,13,15,0.78)");
-              g.addColorStop(1, "rgba(11,13,15,0.97)");
-              c.fillStyle = g;
-              c.fillRect(0, 0, b.width, b.height);
-            }}
-          />
-          {lyricsList().length > 0 ? (
-            <View
-              style={{ flex: 1 }}
-              onLayout={({ bounds }) => {
-                if (bounds?.size?.height > 0) lyricsHeight.set(bounds.size.height);
-              }}
-            >
-              <Scroll ref={(node) => { lyricPane = node; }} style={{ flex: 1 }}>
-                <View
-                  onPress={closeLyricsView}
-                  style={{
-                    width: "100%",
-                    paddingHorizontal: 28,
-                    paddingVertical: Math.max(80, Math.floor(lyricsHeight() * 0.42)),
-                    gap: 14,
-                    alignItems: "center",
-                  }}
-                >
-                  {lyricsList().map((line, i) => (
-                    <LyricRow
-                      index={i}
-                      text={typeof line === "string" ? line : line.text || ""}
-                      time={typeof line === "string" ? -1 : line.time}
-                      activeIdx={activeLyricIdx}
-                      onMeasure={onMeasureLyric}
-                      onTap={onTapLyric}
-                    />
-                  ))}
-                </View>
-              </Scroll>
-            </View>
-          ) : (
-            <View
-              role="button"
-              accessible={true}
-              accessibilityLabel="隐藏歌词"
-              onPress={closeLyricsView}
-              style={{ flex: 1, justifyContent: "center", alignItems: "center", gap: 8 }}
-            >
-              <Text style={{ color: "rgba(242,240,232,0.68)", fontSize: 16, fontWeight: "600" }}>暂无歌词</Text>
-            </View>
-          )}
-        </View>
+          onHeight={(h) => lyricsHeight.set(h)}
+          onMeasure={onMeasureLyric}
+          onTap={onTapLyric}
+          onClose={closeLyricsView}
+        />
       )}
 
-      {/* Lower One-Handed Control Deck: Title + Source Pill + Heart -> Horizon Wave -> 3-Button Transport -> Balanced 3-Icon Bar */}
-      <View style={{ position: "absolute", left: 22, right: 22, bottom: Math.max(24, insets().bottom + 14), gap: 18 }}>
-        {/* 1. Track Info + Source Pill + Like Heart */}
-        <View style={{ ...row, flexDirection: p.leftHand ? "row-reverse" : "row", alignItems: "center", gap: 12 }}>
-          <View style={{ flex: 1, gap: 6 }}>
-            <Text
-              testID="player-title"
-              role="header"
-              style={{
-                fontFamily: p.family,
-                color: "#F2F0E8",
-                letterSpacing: 0.4,
-                numberOfLines: 1,
-                fontSize: Math.min(30, Math.max(24, size().width * 0.072)),
-              }}
-            >
-              {v().track.title || "暂无曲目"}
-            </Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <Text testID="player-source-label" style={{ color: "#9AA0A8", fontSize: 13.5, numberOfLines: 1 }}>
-                {v().track.artist || "未知歌手"}
-              </Text>
-              {!!v().track.vip && (
-                <View
-                  style={{
-                    paddingHorizontal: 6.5,
-                    paddingVertical: 2,
-                    borderRadius: 6,
-                    backgroundColor: "rgba(228,184,106,0.14)",
-                    borderWidth: 1,
-                    borderColor: "rgba(228,184,106,0.38)",
-                  }}
-                >
-                  <Text style={{ color: "#E4B86A", fontSize: 10, fontWeight: "700", fontFamily: "monospace", letterSpacing: 0.6 }}>
-                    VIP
-                  </Text>
-                </View>
-              )}
-              {!!v().track.note && (
-                <View
-                  style={{
-                    paddingHorizontal: 8,
-                    paddingVertical: 2.5,
-                    borderRadius: 999,
-                    backgroundColor: "rgba(255,255,255,0.07)",
-                    borderWidth: 1,
-                    borderColor: "rgba(255,255,255,0.09)",
-                  }}
-                >
-                  <Text style={{ color: tone().hex, fontSize: 10.5, fontFamily: "monospace", letterSpacing: 0.4, numberOfLines: 1 }}>
-                    {v().track.note}
-                  </Text>
-                </View>
-              )}
-            </View>
-          </View>
-          <View
-            testID="player-like"
-            role="button"
-            accessible={true}
-            focusable={true}
-            accessibilityLabel={v().track.liked ? "取消喜欢" : "喜欢此曲"}
-            accessibilityState={{ pressed: !!v().track.liked }}
-            onPress={() => action("now-like", "")}
-            pressedStyle={{ opacity: 0.65 }}
-            focusVisibleStyle={{ borderWidth: 1, borderColor: tone().hex }}
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 22,
-              backgroundColor: v().track.liked ? "rgba(123,181,183,0.14)" : "rgba(255,255,255,0.05)",
-              borderWidth: 1,
-              borderColor: v().track.liked ? "rgba(123,181,183,0.32)" : "rgba(255,255,255,0.08)",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon glyph="heart" size={20} tint={v().track.liked ? tone().hex : "#C6C8CE"} filled={!!v().track.liked} />
-          </View>
-        </View>
-
-        {/* 2. Living Acoustic Horizon Progress Beam + Monospace Time Row */}
-        <View style={{ gap: 2 }}>
-          <View
-            testID="player-seek"
-            role="adjustable"
-            focusable={true}
-            accessible={true}
-            accessibilityLabel="播放进度"
-            accessibilityValue={{ min: 0, max: Math.round(v().duration), now: Math.round(elapsed()), text: time(elapsed()) }}
-            accessibilityActions={[
-              { name: "increment", label: "快进 5 秒" },
-              { name: "decrement", label: "后退 5 秒" },
-            ]}
-            onAccessibilityAction={({ actionName }) => {
-              if (v().duration > 0 && (actionName === "increment" || actionName === "decrement")) {
-                seek(clamp((v().position + (actionName === "increment" ? 5 : -5)) / v().duration));
-              }
-            }}
-            onKeyDown={key}
-            onLayout={({ bounds }) => slider.set(bounds.size.width)}
-            onStartShouldSetResponder={() => gesture === null && slide === null}
-            onResponderGrant={(e) => down(e, true)}
-            onResponderMove={move}
-            onResponderRelease={(e) => end(e)}
-            onResponderTerminate={(e) => end(e, true)}
-            style={{ height: 40, justifyContent: "center", cursor: "ew-resize" }}
-          >
-            <Canvas
-              style={{ ...fill, pointerEvents: "none" }}
-              draw={(c, b) => {
-                const w = b.width;
-                const h = b.height;
-                const mid = h / 2;
-                const px = w * fraction();
-                const t = playing() ? phase() * 2.2 : 0;
-                const amp = playing() ? 6.2 : 0.6;
-                const [r, g, bl] = tone().rgb;
-
-                const glow = c.createLinearGradient(0, mid - 14, 0, mid + 14);
-                glow.addColorStop(0, "rgba(0,0,0,0)");
-                glow.addColorStop(0.5, `rgba(${r},${g},${bl},${playing() ? 0.3 : 0.1})`);
-                glow.addColorStop(1, "rgba(0,0,0,0)");
-                c.fillStyle = glow;
-                c.fillRect(0, mid - 14, px, 28);
-
-                c.beginPath();
-                c.moveTo(px, mid);
-                c.lineTo(w, mid);
-                c.strokeStyle = "rgba(232,230,223,0.18)";
-                c.lineWidth = 1.4;
-                c.stroke();
-
-                c.beginPath();
-                for (let x = 0; x <= px; x += 2) {
-                  const env = Math.sin((x / Math.max(1, px)) * Math.PI);
-                  const y = mid + Math.sin(x * 0.08 + t) * amp * env + Math.cos(x * 0.17 - t * 1.3) * (amp * 0.36) * env;
-                  if (x === 0) c.moveTo(x, y);
-                  else c.lineTo(x, y);
-                }
-                c.strokeStyle = "#F2F0E8";
-                c.lineWidth = 2;
-                c.stroke();
-
-                c.fillStyle = tone().hex;
-                c.beginPath();
-                c.arc(px, mid, preview() !== null ? 6.4 : 4.4, 0, Math.PI * 2);
-                c.fill();
-                c.fillStyle = "#FFFFFF";
-                c.beginPath();
-                c.arc(px, mid, 1.9, 0, Math.PI * 2);
-                c.fill();
-              }}
-            />
-            {preview() !== null && (
-              <View
-                style={{
-                  position: "absolute",
-                  left: Math.max(0, Math.min(slider() - 52, fraction() * slider() - 26)),
-                  top: -18,
-                  pointerEvents: "none",
-                  width: 52,
-                  height: 24,
-                  borderRadius: 7,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: "#F2F0E8",
-                }}
-              >
-                <Text style={{ color: "#0B0D0F", fontSize: 10.5, fontWeight: "700", fontFamily: "monospace" }}>{time(elapsed())}</Text>
-              </View>
-            )}
-          </View>
-          <View style={row}>
-            <Text testID="player-elapsed" style={{ color: "#9EA4AC", fontSize: 11, fontFamily: "monospace" }}>
-              {time(elapsed())}
-            </Text>
-            <Text testID="player-duration" style={{ color: "#686E78", fontSize: 11, fontFamily: "monospace" }}>
-              {time(v().duration)}
-            </Text>
-          </View>
-        </View>
-
-        {/* 3. Balanced 5-Button Transport (Mode / Prev / Play / Next / Queue) */}
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 4 }}>
-          <DeckIconBtn
-            id="mode"
-            glyph={v().playMode === "single" ? "repeat-one" : v().playMode === "shuffle" ? "shuffle" : "repeat"}
-            label={v().playMode === "single" ? "单曲循环" : v().playMode === "shuffle" ? "随机播放" : "循环播放"}
-            tint={v().playMode === "single" || v().playMode === "shuffle" ? tone().hex : "#A8AEB6"}
-            size={21}
-            action={() => action("play-mode", "")}
-          />
-
-          <View
-            testID="player-prev"
-            role="button"
-            accessible={true}
-            focusable={true}
-            accessibilityLabel="上一首"
-            onPress={() => turn(-1)}
-            pressedStyle={{ opacity: 0.55 }}
-            focusVisibleStyle={{ borderWidth: 1, borderColor: tone().hex }}
-            style={{ width: 48, height: 48, borderRadius: 24, justifyContent: "center", alignItems: "center" }}
-          >
-            <Icon glyph="backward" tint="#EAE8E1" size={26} />
-          </View>
-
-          <View
-            testID="player-play"
-            role="button"
-            accessible={true}
-            focusable={true}
-            accessibilityLabel={v().playing ? "暂停" : "播放"}
-            onPress={() => {
-              toggle();
-              if (!reduceMotion()) {
-                pulse?.stop();
-                pulse = Animated.tween({ from: 1, toValue: 0, duration: 540, easing: "easeOut" }, tapSpark.set);
-              }
-            }}
-            pressedStyle={{ opacity: 0.78 }}
-            focusVisibleStyle={{ borderWidth: 2, borderColor: tone().hex }}
-            style={{
-              width: 68,
-              height: 68,
-              borderRadius: 34,
-              backgroundColor: "#F2F0E8",
-              justifyContent: "center",
-              alignItems: "center",
-            }}
-          >
-            <Icon glyph="power" size={28} tint="#0B0D0F" fold={playing() ? 1 : 0} />
-          </View>
-
-          <View
-            testID="player-next"
-            role="button"
-            accessible={true}
-            focusable={true}
-            accessibilityLabel="下一首"
-            onPress={() => turn(1)}
-            pressedStyle={{ opacity: 0.55 }}
-            focusVisibleStyle={{ borderWidth: 1, borderColor: tone().hex }}
-            style={{ width: 48, height: 48, borderRadius: 24, justifyContent: "center", alignItems: "center" }}
-          >
-            <Icon glyph="forward" tint="#EAE8E1" size={26} />
-          </View>
-
-          <DeckIconBtn id="queue" glyph="queue" label="播放队列" tint="#A8AEB6" size={21} action={() => action("open-queue", "")} />
-        </View>
-      </View>
+      {/* Lower One-Handed Control Deck */}
+      <PlayerControls
+        v={v}
+        family={p.family}
+        leftHand={p.leftHand}
+        width={() => size().width}
+        slider={slider}
+        onSliderWidth={(w) => slider.set(w)}
+        preview={preview}
+        elapsed={elapsed}
+        fraction={fraction}
+        playing={playing}
+        phase={phase}
+        tone={tone}
+        canRespond={() => gesture === null && slide === null}
+        onSeekGrant={(e) => down(e, true)}
+        onSeekMove={move}
+        onSeekEnd={end}
+        onKeyDown={key}
+        onPrev={() => turn(-1)}
+        onNext={() => turn(1)}
+        onTogglePlay={togglePlay}
+      />
 
       {!!v().problem && (
         <View

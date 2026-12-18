@@ -18,11 +18,12 @@ import (
 	"github.com/shenjing023/interlude/internal/audiocache"
 	"github.com/shenjing023/interlude/internal/bilibili"
 	"github.com/shenjing023/interlude/internal/netease"
+	"github.com/shenjing023/interlude/internal/source"
 	"github.com/shenjing023/interlude/internal/state"
 	"github.com/shenjing023/interlude/internal/youtube"
 )
 
-//go:embed nativeui/*.tsx nativeui/*.ts resources/fonts/sun-ink.woff nsgo.yaml
+//go:embed nativeui/*.tsx nativeui/*.ts nativeui/components/*.tsx nativeui/player/*.tsx resources/fonts/sun-ink.woff nsgo.yaml
 var uiSource embed.FS
 
 var (
@@ -116,6 +117,7 @@ type nativeApp struct {
 	remotePages                          map[string][]string
 	remoteURL                            map[string]cachedNeteaseStream
 	remoteLyrics                         map[string][]nativeLyric
+	sources                              *source.Registry
 	ncm                                  *netease.Client
 	bili                                 *bilibili.Client
 	yt                                   *youtube.Client
@@ -141,6 +143,11 @@ func fullRoot(cx *core.Scope) core.Node {
 }
 func newNativeApp(cx *core.Scope) *nativeApp {
 	a := &nativeApp{cx: cx, route: "home", filter: "all", remoteTrack: map[string]nativeTrack{}, remoteMix: map[string]nativeCollection{}, remotePages: map[string][]string{}, remoteURL: map[string]cachedNeteaseStream{}, remoteLyrics: map[string][]nativeLyric{}, ncm: netease.NewClient(), bili: bilibili.NewClient(), yt: youtube.NewClient()}
+	a.sources = source.NewRegistry(
+		source.NetEaseAdapter{Client: a.ncm, Session: func() netease.Session { return a.ncmSession }},
+		source.BilibiliAdapter{Client: a.bili},
+		source.YouTubeAdapter{Client: a.yt},
+	)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.screen = core.NewSignal(cx, &nativeScreen{})
 	a.player = core.NewSignal(cx, &nativePlayback{})
@@ -373,15 +380,47 @@ func (a *nativeApp) cyclePlayMode() {
 	a.refresh()
 }
 func (a *nativeApp) sourceFor(id string) string {
-	switch {
-	case strings.HasPrefix(id, "r:netease:"):
-		return "netease"
-	case strings.HasPrefix(id, "r:bilibili:"):
-		return "bilibili"
-	case strings.HasPrefix(id, "r:youtube:"):
-		return "youtube"
-	default:
+	srcKey, _, ok := source.ParseID(id)
+	if !ok {
 		return ""
+	}
+	if a.sources != nil {
+		if _, exists := a.sources.Get(srcKey); exists {
+			return srcKey
+		}
+	}
+	return ""
+}
+
+func (a *nativeApp) pruneRemoteCaches() {
+	const maxRemoteTracks = 600
+	if len(a.remoteTrack) <= maxRemoteTracks {
+		return
+	}
+	keep := make(map[string]struct{}, len(a.prefs.Likes)+len(a.playCtxIDs)+len(a.searchRows)+32)
+	if a.current != "" {
+		keep[a.current] = struct{}{}
+	}
+	for _, id := range a.prefs.Likes {
+		keep[id] = struct{}{}
+	}
+	for _, id := range a.playCtxIDs {
+		keep[id] = struct{}{}
+	}
+	for _, t := range a.searchRows {
+		keep[t.ID] = struct{}{}
+	}
+	for _, ids := range a.remotePages {
+		for _, id := range ids {
+			keep[id] = struct{}{}
+		}
+	}
+	for id := range a.remoteTrack {
+		if _, ok := keep[id]; !ok {
+			delete(a.remoteTrack, id)
+			delete(a.remoteLyrics, id)
+			delete(a.remoteURL, id)
+		}
 	}
 }
 func (a *nativeApp) queueIDs() []string {
@@ -442,11 +481,9 @@ func (a *nativeApp) advance(dir int, play, ended bool) {
 				a.updatePlayer("")
 				return
 			}
-			source := a.sourceFor(id)
-			if a.assign(id, source, play, true) {
-				if source == "netease" {
-					a.ensureNeteaseLyrics(id)
-				}
+			src := a.sourceFor(id)
+			if a.assign(id, src, play, true) {
+				a.ensureLyricsFor(id)
 				a.refresh()
 				return
 			}
@@ -466,11 +503,9 @@ func (a *nativeApp) advance(dir int, play, ended bool) {
 		if !a.canPlay(id) {
 			continue
 		}
-		source := a.sourceFor(id)
-		if a.assign(id, source, play, true) {
-			if source == "netease" {
-				a.ensureNeteaseLyrics(id)
-			}
+		src := a.sourceFor(id)
+		if a.assign(id, src, play, true) {
+			a.ensureLyricsFor(id)
 			a.refresh()
 			return
 		}

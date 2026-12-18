@@ -10,7 +10,6 @@ import (
 	"image/png"
 	"os"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -524,106 +523,6 @@ func (a *nativeApp) addDirectNetEaseTrack(t netease.Track) nativeTrack {
 	return v
 }
 
-func (a *nativeApp) playNeteaseTrack(id string, openPlayer bool, advanceDir int) {
-	songID, ok := strings.CutPrefix(id, "r:netease:")
-	if !ok || songID == "" || a.ncm == nil {
-		return
-	}
-	// Prefer local disk LRU cache first: zero network requests for cached tracks.
-	if a.cache != nil {
-		if _, cached := a.cache.Path(id); cached {
-			if a.assign(id, "netease", true, true) {
-				a.ensureNeteaseLyrics(id)
-				if openPlayer {
-					a.navTo("player")
-				}
-				a.updatePlayer("")
-				a.refresh()
-				return
-			}
-		}
-	}
-	if st, cached := a.remoteURL[id]; cached && st.url != "" && time.Now().Before(st.expires) {
-		if a.assign(id, "netease", true, true) {
-			a.ensureNeteaseLyrics(id)
-			if !st.trial {
-				a.cacheNeteaseTrack(id, st.url, st.ext)
-			} else {
-				a.notice = "当前为 VIP 试听片段"
-			}
-			if openPlayer {
-				a.navTo("player")
-			}
-			a.updatePlayer("")
-			a.refresh()
-			return
-		}
-	}
-	a.playEpoch++
-	epoch := a.playEpoch
-	sess := a.ncmSession
-	a.problem = ""
-	a.notice = "正在获取网易云音源…"
-	a.refresh()
-	go func() {
-		st, err := a.ncm.SongURL(a.ctx, sess, songID, "exhigh")
-		a.cx.Post(func() {
-			if epoch != a.playEpoch {
-				return
-			}
-			a.notice = ""
-			if err != nil || st.URL == "" {
-				msg := "暂时无法获取该曲目的播放地址"
-				if t, exists := a.track(id); exists && t.VIP {
-					msg = "该曲目为网易云 VIP 专享，当前账号暂无播放权限"
-				} else if err != nil {
-					msg = err.Error()
-				}
-				a.fail(msg)
-				if advanceDir != 0 {
-					a.p.set(false)
-					a.updatePlayer(msg)
-				}
-				return
-			}
-			a.remoteURL[id] = cachedNeteaseStream{
-				url:     st.URL,
-				ext:     st.Type,
-				trial:   st.Trial,
-				expires: time.Now().Add(15 * time.Minute),
-			}
-			if t, exists := a.remoteTrack[id]; exists {
-				if st.Duration > 0 && t.Seconds == 0 {
-					t.Seconds = st.Duration
-				}
-				if st.Trial && !strings.Contains(t.Note, "试听") {
-					t.Note = t.Note + " · 试听"
-				}
-				a.remoteTrack[id] = t
-			}
-			if !a.assign(id, "netease", true, true) {
-				a.fail("无法开始播放这首网易云曲目")
-				return
-			}
-			a.ensureNeteaseLyrics(id)
-			if !st.Trial {
-				a.cacheNeteaseTrack(id, st.URL, st.Type)
-			} else {
-				a.notice = "当前为 VIP 试听片段"
-			}
-			if openPlayer {
-				a.navTo("player")
-			}
-			a.updatePlayer("")
-			a.refresh()
-		})
-	}()
-}
-
-func (a *nativeApp) cacheNeteaseTrack(id, rawURL, ext string) {
-	a.cacheRemoteTrack(id, rawURL, ext, nil)
-}
-
 func (a *nativeApp) cacheRemoteTrack(id, rawURL, ext string, headers map[string]string) {
 	if a.cache == nil || id == "" || rawURL == "" {
 		return
@@ -637,62 +536,6 @@ func (a *nativeApp) cacheRemoteTrack(id, rawURL, ext string, headers map[string]
 			if a.route == "settings" {
 				a.refresh()
 			}
-		})
-	}()
-}
-
-func (a *nativeApp) ensureNeteaseLyrics(id string) {
-	songID, ok := strings.CutPrefix(id, "r:netease:")
-	if !ok || songID == "" || a.ncm == nil {
-		return
-	}
-	if _, exists := a.remoteLyrics[id]; exists {
-		return
-	}
-	sess := a.ncmSession
-	go func() {
-		lines, err := a.ncm.SongTimedLyrics(a.ctx, sess, songID)
-		if err != nil {
-			return
-		}
-		out := make([]nativeLyric, 0, len(lines))
-		for _, l := range lines {
-			out = append(out, nativeLyric{Time: l.TimeSec, Text: l.Text})
-		}
-		a.cx.Post(func() {
-			a.remoteLyrics[id] = out
-			if a.current == id {
-				a.updatePlayer("")
-			}
-		})
-	}()
-}
-
-func (a *nativeApp) searchNeteaseDirect(q, filter string, epoch uint64) {
-	a.searchBusy = true
-	a.refresh()
-	sess, account := a.ncmSession, a.accountEpoch
-	go func() {
-		tracks, err := a.ncm.SearchSongs(a.ctx, sess, q, 25)
-		a.cx.Post(func() {
-			if epoch != a.searchEpoch || account != a.accountEpoch || a.filter != filter || a.query != q {
-				return
-			}
-			a.searchBusy = false
-			if err != nil {
-				a.problem = err.Error()
-			} else {
-				for _, t := range tracks {
-					item := a.addDirectNetEaseTrack(t)
-					if !slices.ContainsFunc(a.searchRows, func(e nativeTrack) bool { return e.ID == item.ID }) {
-						a.searchRows = append(a.searchRows, item)
-					}
-				}
-			}
-			if len(a.searchRows) == 0 && a.problem == "" && a.route == "result" {
-				a.route = "empty"
-			}
-			a.refresh()
 		})
 	}()
 }
