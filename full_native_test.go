@@ -242,3 +242,54 @@ func TestNativeCacheClearConfirmDialog(t *testing.T) {
 		t.Fatalf("confirm should clear cache, got count=%d", count)
 	}
 }
+
+func TestSearchHistoryAndClear(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+	runState(app, m, func() {
+		m.recordSearchHistory("晚潮来信")
+		m.recordSearchHistory("夜曲")
+		m.recordSearchHistory("晚潮来信")
+		m.tab("search")
+	})
+	if len(m.prefs.SearchHistory) != 2 || m.prefs.SearchHistory[0] != "晚潮来信" || m.prefs.SearchHistory[1] != "夜曲" {
+		t.Fatalf("unexpected search history: %v", m.prefs.SearchHistory)
+	}
+	app.Find("id:history-0")
+	app.Find("id:history-1")
+	app.Press("id:clear-search-history")
+	if len(m.prefs.SearchHistory) != 0 {
+		t.Fatalf("expected empty search history after clear, got %v", m.prefs.SearchHistory)
+	}
+	if len(app.Query("id:history-0")) != 0 {
+		t.Fatal("history chips should disappear after clear")
+	}
+}
+
+func TestCachedBadgeAndCoverPropagation(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+	id := seedNeteaseTrack(t, app, m, "r:netease:4001", "雾窗")
+	runState(app, m, func() {
+		tr := m.remoteTrack[id]
+		tr.Cover = "https://example.invalid/cover.jpg"
+		m.remoteTrack[id] = tr
+		m.refresh()
+	})
+	tr, ok := m.track(id)
+	if !ok {
+		t.Fatal("seeded track not found")
+	}
+	if !tr.Cached {
+		t.Fatal("expected seeded cached track to report Cached=true")
+	}
+	if tr.Cover != "https://example.invalid/cover.jpg" {
+		t.Fatalf("cover not preserved: %q", tr.Cover)
+	}
+	runState(app, m, func() {
+		_ = m.cache.Clear()
+		m.refresh()
+	})
+	tr, _ = m.track(id)
+	if tr.Cached {
+		t.Fatal("expected Cached=false after cache clear")
+	}
+}
