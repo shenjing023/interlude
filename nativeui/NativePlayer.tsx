@@ -1,6 +1,6 @@
 import { Animated, Canvas, Scroll, Text, View, cleanup, computed, effect, lifecycle, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
 import type { GestureResponderEvent, KeyEvent, Size, ViewStyle, YNode } from "nsgo";
-import { action, back, nav, next, previous, readPlayback, seek, toggle } from "interlude/full";
+import { action, next, previous, readPlayback, seek, toggle } from "interlude/full";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
 import { clamp } from "./scene";
@@ -32,7 +32,7 @@ function DeckIconBtn(p: {
       accessibilityLabel={p.label}
       onPress={p.action}
       style={{
-        width: 52,
+        width: 44,
         height: 44,
         borderRadius: 22,
         justifyContent: "center",
@@ -42,6 +42,56 @@ function DeckIconBtn(p: {
       focusVisibleStyle={{ borderWidth: 1, borderColor: p.tint }}
     >
       <Icon glyph={p.glyph} tint={p.tint} size={p.size ?? 21} />
+    </View>
+  );
+}
+
+function LyricRow(p: {
+  index: number;
+  text: string;
+  time: number;
+  activeIdx: () => number;
+  onMeasure: (i: number, y: number, h: number) => void;
+  onTap: (i: number, time: number, isActive: boolean) => void;
+}) {
+  return (
+    <View
+      testID={"lyric-" + p.index}
+      role="button"
+      accessible={true}
+      focusable={true}
+      accessibilityLabel={p.text}
+      onLayout={({ bounds }) => {
+        const y = bounds?.origin?.y ?? 0;
+        const h = bounds?.size?.height ?? 44;
+        p.onMeasure(p.index, y, h);
+      }}
+      onPress={() => p.onTap(p.index, p.time, p.activeIdx() === p.index)}
+      pressedStyle={{ opacity: 0.7 }}
+      style={{
+        alignSelf: "center",
+        paddingHorizontal: 12,
+        paddingVertical: p.activeIdx() === p.index ? 6 : 4,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text
+        style={{
+          textAlign: "center",
+          color:
+            p.activeIdx() === p.index
+              ? "#F6F4EC"
+              : Math.abs(p.index - p.activeIdx()) === 1
+                ? "rgba(232,230,223,0.48)"
+                : "rgba(232,230,223,0.22)",
+          fontSize: p.activeIdx() === p.index ? 22 : Math.abs(p.index - p.activeIdx()) === 1 ? 16 : 15,
+          fontWeight: p.activeIdx() === p.index ? "700" : "500",
+          lineHeight: p.activeIdx() === p.index ? 32 : 24,
+        }}
+      >
+        {p.text}
+      </Text>
     </View>
   );
 }
@@ -56,36 +106,143 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
   const phase = signal(0);
   const tapSpark = signal(0);
   const showLyrics = signal(false);
+  const lyricsMounted = signal(false);
+  const lyricsProgress = signal(0);
+  const lyricsHeight = signal(340);
+  const lyricsList = signal<Array<{ time: number; text: string }>>([]);
+  const lineFrames = new Map<number, { y: number; h: number }>();
 
   const elapsed = () => (preview() === null ? v().position : (preview() ?? 0) * v().duration);
   const fraction = computed(() => (v().duration > 0 ? clamp(elapsed() / v().duration) : 0));
   const playing = computed(() => !!v().playing);
   const art = computed(() => v().track.art || 0);
   const tone = computed(() => mistToneFor(art()));
-  const lyrics = computed(() => v().lyrics || []);
   const activeLyricIdx = computed(() => {
-    const parts = lyrics();
+    const parts = lyricsList();
     if (!parts.length) return -1;
-    return Math.min(parts.length - 1, Math.floor(fraction() * parts.length));
+    const firstTime = parts[0]?.time;
+    if (typeof firstTime !== "number" || firstTime < 0) {
+      return Math.min(parts.length - 1, Math.floor(fraction() * parts.length));
+    }
+    const now = elapsed() + 0.12;
+    let idx = 0;
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i].time <= now) idx = i;
+      else break;
+    }
+    return idx;
   });
 
   let lyricPane: YNode | undefined;
-  let lastLyricToggleAt = -1000;
+  let lyricsSig = "";
+  let centeredOnOpen = false;
+  let prevLyricsVisible = false;
   let gesture: { id: number; track: string; mode: "swipe" | "tap" | "slider"; x: number; y: number; at: number } | null = null;
   let slide: ReturnType<typeof Animated.tween> | null = null;
   let pulse: ReturnType<typeof Animated.tween> | null = null;
+  let lyricsTween: ReturnType<typeof Animated.tween> | null = null;
 
-  function toggleLyricsView() {
-    const now = performance.now();
-    if (now - lastLyricToggleAt < 120) return;
-    lastLyricToggleAt = now;
-    showLyrics.set(!showLyrics());
+  function openLyricsView() {
+    if (!showLyrics()) showLyrics.set(true);
+  }
+
+  function closeLyricsView() {
+    if (showLyrics()) showLyrics.set(false);
+  }
+
+  function scrollToLyric(i: number, animated: boolean) {
+    if (i < 0 || !lyricPane) return;
+    const vh = Math.max(120, lyricsHeight());
+    const f = lineFrames.get(i);
+    const pad = Math.max(80, Math.floor(vh * 0.42));
+    const target = f ? Math.max(0, f.y + f.h / 2 - vh / 2) : Math.max(0, pad + i * 48 - vh / 2);
+    lyricPane.scrollTo({ y: target, animated });
+  }
+
+  function onMeasureLyric(i: number, y: number, h: number) {
+    lineFrames.set(i, { y, h });
+    if (untracked(showLyrics) && !centeredOnOpen && i === untracked(activeLyricIdx)) {
+      centeredOnOpen = true;
+      scrollToLyric(i, false);
+    }
+  }
+
+  function onTapLyric(i: number, lineTime: number, isActive: boolean) {
+    if (isActive) {
+      closeLyricsView();
+      return;
+    }
+    const dur = v().duration;
+    const total = lyricsList().length;
+    if (lineTime >= 0 && dur > 0) {
+      seek(clamp(lineTime / dur));
+    } else if (total > 0) {
+      seek(i / total);
+    }
   }
 
   effect(() => {
-    if (!showLyrics()) return;
+    const cur = v();
+    const raw = cur.lyrics || [];
+    const first = raw[0];
+    const last = raw[raw.length - 1];
+    const sig =
+      (cur.track.id || "") +
+      "|" +
+      raw.length +
+      "|" +
+      (typeof first === "string" ? first : first?.text || "") +
+      "|" +
+      (typeof last === "string" ? last : last?.text || "");
+    if (sig === lyricsSig) return;
+    lyricsSig = sig;
+    lineFrames.clear();
+    centeredOnOpen = false;
+    lyricsList.set(raw);
+  });
+
+  effect(() => {
+    const open = showLyrics();
+    lyricsTween?.stop();
+    if (reduceMotion()) {
+      lyricsMounted.set(open);
+      lyricsProgress.set(open ? 1 : 0);
+      return;
+    }
+    if (open) {
+      lyricsMounted.set(true);
+      const a = Animated.tween({ from: untracked(lyricsProgress), toValue: 1, duration: 240, easing: "easeOut" }, lyricsProgress.set);
+      lyricsTween = a;
+      return;
+    }
+    if (!untracked(lyricsMounted)) return;
+    const a = Animated.tween({ from: untracked(lyricsProgress), toValue: 0, duration: 190, easing: "easeIn" }, lyricsProgress.set);
+    lyricsTween = a;
+    a.finished.then((ok) => {
+      if (ok && lyricsTween === a && !untracked(showLyrics)) {
+        lyricsMounted.set(false);
+      }
+    });
+  });
+
+  effect(() => {
+    const open = showLyrics();
     const i = activeLyricIdx();
-    if (i >= 0) lyricPane?.scrollTo({ y: Math.max(0, i * 64 - 80), animated: true });
+    const justOpened = open && !prevLyricsVisible;
+    prevLyricsVisible = open;
+    if (!open || i < 0) {
+      centeredOnOpen = false;
+      return;
+    }
+    if (justOpened) {
+      centeredOnOpen = false;
+      const t = setTimeout(() => {
+        scrollToLyric(untracked(activeLyricIdx), false);
+        centeredOnOpen = true;
+      }, 60);
+      return () => clearTimeout(t);
+    }
+    scrollToLyric(i, true);
   });
 
   effect(() => {
@@ -98,6 +255,7 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
   cleanup(() => {
     slide?.stop();
     pulse?.stop();
+    lyricsTween?.stop();
   });
 
   function turn(dir: number, from = 0, commit = true) {
@@ -160,7 +318,7 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
       return;
     }
     if (valid && g.mode === "tap") {
-      toggleLyricsView();
+      openLyricsView();
     }
   }
 
@@ -203,14 +361,14 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
         }}
       />
 
-      {/* Upper sky gesture zone: tap toggles inline lyrics, swipe horizontally changes track */}
+      {/* Upper sky gesture zone: tap opens inline lyrics, swipe horizontally changes track */}
       <View
         testID="player-cover"
         role="button"
         accessible={true}
         focusable={true}
-        accessibilityLabel={showLyrics() ? "隐藏歌词" : "显示歌词"}
-        onPress={toggleLyricsView}
+        accessibilityLabel="显示歌词"
+        onPress={openLyricsView}
         style={{ position: "absolute", left: 0, right: 0, top: 0, height: "54%", cursor: "pointer" }}
         onStartShouldSetResponder={() => gesture === null && slide === null}
         onResponderGrant={(e) => down(e)}
@@ -219,86 +377,79 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
         onResponderTerminate={(e) => end(e, true)}
       />
 
-      {/* Inline synchronized lyrics stage over upper canvas */}
-      {showLyrics() && (
+      {/* Inline synchronized lyrics stage with smooth fade + vertical drift */}
+      {lyricsMounted() && (
         <View
-          testID="player-lyrics-stage"
+          testID={showLyrics() ? "player-lyrics-stage" : undefined}
+          role="button"
+          accessible={showLyrics()}
+          accessibilityLabel="隐藏歌词"
+          onPress={closeLyricsView}
           style={{
             position: "absolute",
-            top: 0,
+            top: Math.round((1 - lyricsProgress()) * 18),
             left: 0,
             right: 0,
-            bottom: 300 + insets().bottom,
-            backgroundColor: "rgba(11,13,15,0.82)",
-            paddingTop: Math.max(52, insets().top + 16),
-            paddingHorizontal: 24,
-            paddingBottom: 14,
-            gap: 8,
+            bottom: 268 + insets().bottom - Math.round((1 - lyricsProgress()) * 18),
+            paddingTop: Math.max(44, insets().top + 8),
+            opacity: lyricsProgress(),
+            pointerEvents: showLyrics() ? "auto" : "none",
           }}
         >
-          {lyrics().length > 0 ? (
-            <Scroll
-              ref={(node) => { lyricPane = node; }}
-              hideIndicator={true}
-              showsVerticalScrollIndicator={false}
-              showsHorizontalScrollIndicator={false}
+          <Canvas
+            style={{ ...fill, pointerEvents: "none" }}
+            draw={(c, b) => {
+              const g = c.createLinearGradient(0, 0, 0, b.height);
+              g.addColorStop(0, "rgba(11,13,15,0.88)");
+              g.addColorStop(0.18, "rgba(11,13,15,0.74)");
+              g.addColorStop(0.82, "rgba(11,13,15,0.78)");
+              g.addColorStop(1, "rgba(11,13,15,0.97)");
+              c.fillStyle = g;
+              c.fillRect(0, 0, b.width, b.height);
+            }}
+          />
+          {lyricsList().length > 0 ? (
+            <View
               style={{ flex: 1 }}
-              contentStyle={{ gap: 8, paddingVertical: 18 }}
+              onLayout={({ bounds }) => {
+                if (bounds?.size?.height > 0) lyricsHeight.set(bounds.size.height);
+              }}
             >
-              {lyrics().map((line, i) => (
+              <Scroll ref={(node) => { lyricPane = node; }} style={{ flex: 1 }}>
                 <View
-                  testID={"lyric-" + i}
-                  role="button"
-                  accessible={true}
-                  focusable={true}
-                  accessibilityLabel={line}
-                  onPress={() => seek(i / lyrics().length)}
-                  pressedStyle={{ opacity: 0.7 }}
+                  onPress={closeLyricsView}
                   style={{
-                    minHeight: 54,
-                    paddingVertical: 8,
-                    paddingLeft: i === activeLyricIdx() ? 12 : 2,
-                    borderLeftWidth: i === activeLyricIdx() ? 3 : 0,
-                    borderLeftColor: tone().hex,
-                    justifyContent: "center",
+                    width: "100%",
+                    paddingHorizontal: 28,
+                    paddingVertical: Math.max(80, Math.floor(lyricsHeight() * 0.42)),
+                    gap: 14,
+                    alignItems: "center",
                   }}
                 >
-                  <Text
-                    style={{
-                      color: i === activeLyricIdx() ? "#F2F0E8" : "rgba(232,230,223,0.34)",
-                      fontSize: i === activeLyricIdx() ? 22 : 15,
-                      fontWeight: i === activeLyricIdx() ? "700" : "500",
-                      lineHeight: i === activeLyricIdx() ? 31 : 23,
-                    }}
-                  >
-                    {line}
-                  </Text>
+                  {lyricsList().map((line, i) => (
+                    <LyricRow
+                      index={i}
+                      text={typeof line === "string" ? line : line.text || ""}
+                      time={typeof line === "string" ? -1 : line.time}
+                      activeIdx={activeLyricIdx}
+                      onMeasure={onMeasureLyric}
+                      onTap={onTapLyric}
+                    />
+                  ))}
                 </View>
-              ))}
-            </Scroll>
+              </Scroll>
+            </View>
           ) : (
             <View
               role="button"
               accessible={true}
               accessibilityLabel="隐藏歌词"
-              onPress={() => showLyrics.set(false)}
-              style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
+              onPress={closeLyricsView}
+              style={{ flex: 1, justifyContent: "center", alignItems: "center", gap: 8 }}
             >
-              <Text style={{ color: "rgba(232,230,223,0.48)", fontSize: 14 }}>这首歌暂时没有歌词</Text>
+              <Text style={{ color: "rgba(242,240,232,0.68)", fontSize: 16, fontWeight: "600" }}>暂无歌词</Text>
             </View>
           )}
-          <View
-            testID="player-lyrics-close"
-            role="button"
-            accessible={true}
-            focusable={true}
-            accessibilityLabel="隐藏歌词"
-            onPress={() => showLyrics.set(false)}
-            pressedStyle={{ opacity: 0.45 }}
-            style={{ height: 24, alignItems: "center", justifyContent: "center" }}
-          >
-            <View style={{ width: 34, height: 3.5, borderRadius: 2, backgroundColor: "rgba(232,230,223,0.22)" }} />
-          </View>
         </View>
       )}
 
@@ -324,6 +475,22 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
               <Text testID="player-source-label" style={{ color: "#9AA0A8", fontSize: 13.5, numberOfLines: 1 }}>
                 {v().track.artist || "未知歌手"}
               </Text>
+              {!!v().track.vip && (
+                <View
+                  style={{
+                    paddingHorizontal: 6.5,
+                    paddingVertical: 2,
+                    borderRadius: 6,
+                    backgroundColor: "rgba(228,184,106,0.14)",
+                    borderWidth: 1,
+                    borderColor: "rgba(228,184,106,0.38)",
+                  }}
+                >
+                  <Text style={{ color: "#E4B86A", fontSize: 10, fontWeight: "700", fontFamily: "monospace", letterSpacing: 0.6 }}>
+                    VIP
+                  </Text>
+                </View>
+              )}
               {!!v().track.note && (
                 <View
                   style={{
@@ -469,8 +636,17 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
           </View>
         </View>
 
-        {/* 3. Centered 3-Button Transport */}
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 36, paddingVertical: 2 }}>
+        {/* 3. Balanced 5-Button Transport (Mode / Prev / Play / Next / Queue) */}
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 4 }}>
+          <DeckIconBtn
+            id="mode"
+            glyph={v().playMode === "single" ? "repeat-one" : v().playMode === "shuffle" ? "shuffle" : "repeat"}
+            label={v().playMode === "single" ? "单曲循环" : v().playMode === "shuffle" ? "随机播放" : "循环播放"}
+            tint={v().playMode === "single" || v().playMode === "shuffle" ? tone().hex : "#A8AEB6"}
+            size={21}
+            action={() => action("play-mode", "")}
+          />
+
           <View
             testID="player-prev"
             role="button"
@@ -480,7 +656,7 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
             onPress={() => turn(-1)}
             pressedStyle={{ opacity: 0.55 }}
             focusVisibleStyle={{ borderWidth: 1, borderColor: tone().hex }}
-            style={{ width: 52, height: 52, borderRadius: 26, justifyContent: "center", alignItems: "center" }}
+            style={{ width: 48, height: 48, borderRadius: 24, justifyContent: "center", alignItems: "center" }}
           >
             <Icon glyph="backward" tint="#EAE8E1" size={26} />
           </View>
@@ -521,17 +697,12 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
             onPress={() => turn(1)}
             pressedStyle={{ opacity: 0.55 }}
             focusVisibleStyle={{ borderWidth: 1, borderColor: tone().hex }}
-            style={{ width: 52, height: 52, borderRadius: 26, justifyContent: "center", alignItems: "center" }}
+            style={{ width: 48, height: 48, borderRadius: 24, justifyContent: "center", alignItems: "center" }}
           >
             <Icon glyph="forward" tint="#EAE8E1" size={26} />
           </View>
-        </View>
 
-        {/* 4. Balanced 3-Column Borderless Bottom Icon Bar (Sources / Queue / Collapse) */}
-        <View style={{ flexDirection: p.leftHand ? "row-reverse" : "row", alignItems: "center", justifyContent: "space-around", paddingTop: 2, paddingHorizontal: 10 }}>
-          <DeckIconBtn id="sources" glyph="connect" label="播放来源" tint="#A8AEB6" action={() => action("now-source", "")} />
-          <DeckIconBtn id="queue" glyph="queue" label="播放队列" tint="#A8AEB6" action={() => nav("queue")} />
-          <DeckIconBtn id="back" glyph="down" label="收起播放页" tint={tone().hex} size={23} action={back} />
+          <DeckIconBtn id="queue" glyph="queue" label="播放队列" tint="#A8AEB6" size={21} action={() => action("open-queue", "")} />
         </View>
       </View>
 

@@ -14,6 +14,8 @@ import (
 
 func TestNativeCommandKeyboardAndReturnPath(t *testing.T) {
 	app, m := nativeTestApp(t, 390, 844)
+	id1 := seedNeteaseTrack(t, app, m, "r:netease:401", "晚潮来信")
+	id2 := seedNeteaseTrack(t, app, m, "r:netease:402", "海风")
 	if len(app.Query("id:home-commands")) != 0 {
 		t.Fatal("removed slash command entry should not appear on home")
 	}
@@ -22,20 +24,22 @@ func TestNativeCommandKeyboardAndReturnPath(t *testing.T) {
 	if len(app.Query("id:commands")) != 0 || len(app.Query("id:cmd-队列")) != 0 {
 		t.Fatal("removed slash command UI should not appear in search")
 	}
-	app.Clear("id:search-input")
-	app.Commit("id:search-input", "晚潮来信")
-	app.Press("id:submit-search")
+	runState(app, m, func() {
+		m.query = "晚潮来信"
+		m.filter = "netease"
+		m.searchRows = []nativeTrack{m.remoteTrack[id1]}
+		m.navTo("result")
+	})
 	app.Find("id:page-result")
-	app.Press("id:track-d:letter")
-	app.Find("id:page-source")
-	app.Press("id:row-bilibili")
-	app.Press("id:row-player")
+	app.Press("id:track-" + id1)
 	app.Find("id:native-player")
-	app.Press("id:player-back")
+	app.Find("id:player-mode")
+	app.Find("id:player-queue")
+	app.Key("escape")
 	app.Find("id:page-result")
-	app.Find("id:track-d:letter")
-	if m.query != "晚潮来信" || m.filter != "all" || m.currentSource != "bilibili" {
-		t.Fatalf("lost selection on back: %q %q %q", m.query, m.filter, m.currentSource)
+	app.Find("id:track-" + id1)
+	if m.query != "晚潮来信" || m.filter != "netease" {
+		t.Fatalf("lost selection on back: %q %q", m.query, m.filter)
 	}
 	app.Key("escape")
 	app.Find("id:page-search")
@@ -45,6 +49,7 @@ func TestNativeCommandKeyboardAndReturnPath(t *testing.T) {
 	if m.p.playing {
 		t.Fatal("pause toggle failed")
 	}
+	runState(app, m, func() { m.queue = []string{id1, id2}; m.refresh() })
 	id := m.current
 	app.Key("ctrl+right")
 	if id == m.current || m.p.playing {
@@ -58,8 +63,14 @@ func TestNativeCommandKeyboardAndReturnPath(t *testing.T) {
 
 func TestNativeLikeOptimisticUndoAndRollback(t *testing.T) {
 	app, m := nativeTestApp(t, 390, 844)
+	id := "r:netease:501"
+	runState(app, m, func() {
+		m.remoteTrack[id] = nativeTrack{ID: id, Title: "晚潮来信", Source: "netease"}
+		m.current = id
+		m.queue = []string{id}
+		m.refresh()
+	})
 	app.Press("id:mini-open")
-	id := m.current
 	// Capture the first projection and the underlying bytes within the same
 	// dispatch: this assertion is independent of device speed and timer jitter.
 	var projected, early, stale bool
@@ -101,9 +112,14 @@ func TestNativeLikeOptimisticUndoAndRollback(t *testing.T) {
 
 func TestNativeQueueNextUndoAndRecentMerge(t *testing.T) {
 	app, m := nativeTestApp(t, 390, 844)
+	t0 := seedNeteaseTrack(t, app, m, "r:netease:601", "第一首")
+	t1 := seedNeteaseTrack(t, app, m, "r:netease:602", "第二首")
+	t2 := seedNeteaseTrack(t, app, m, "r:netease:603", "晚潮来信")
+	runState(app, m, func() { m.current = t0; m.queue = []string{t0, t1}; m.refresh() })
 	original := slices.Clone(m.queue)
 	current := m.current
 	app.Press("id:mini-queue")
+	app.Find("id:queue-sheet")
 	if len(app.Query("id:drop-"+current)) > 0 {
 		t.Fatal("current song can be dropped")
 	}
@@ -116,39 +132,52 @@ func TestNativeQueueNextUndoAndRecentMerge(t *testing.T) {
 	if !slices.Equal(original, m.queue) {
 		t.Fatal("queue order was not restored")
 	}
-	app.Press("id:tab-search")
-	app.Press("id:example-晚潮来信")
-	app.Press("id:more-d:letter")
+	app.Press("id:queue-backdrop")
+	runState(app, m, func() {
+		m.tab("search")
+		m.query = "晚潮来信"
+		m.searchRows = []nativeTrack{m.remoteTrack[t2]}
+		m.navTo("result")
+	})
+	app.Press("id:more-" + t2)
+	app.Find("id:song-sheet")
 	app.Press("id:row-play-next")
-	if m.queue[1] != "d:letter" || m.current != current || m.p.playing {
+	if m.queue[1] != t2 || m.current != current || m.p.playing {
 		t.Fatal("play next interrupted current song")
 	}
 	app.Press("id:mini-queue")
+	app.Find("id:queue-sheet")
 	app.Find("text:下一首 · 晚潮来信")
+	app.Key("escape")
+	if len(app.Query("id:queue-sheet")) != 0 {
+		t.Fatal("escape did not close queue sheet")
+	}
 	app.Press("id:undo")
 	if !slices.Equal(original, m.queue) {
 		t.Fatal("queued next survived undo")
 	}
 	runState(app, m, func() { m.record(current); m.record(id); m.tab("home"); m.navTo("recent") })
 	app.Press("id:clear-history")
+	app.Find("id:recent-confirm-dialog")
+	app.Press("id:recent-confirm")
 	app.Find("id:empty-state")
-	runState(app, m, func() { m.record("d:letter"); m.refresh() })
+	runState(app, m, func() { m.record(t2); m.refresh() })
 	app.Press("id:undo")
-	if !slices.Equal(m.prefs.Recent, []string{"d:letter", id, current}) {
+	if !slices.Equal(m.prefs.Recent, []string{t2, id, current}) {
 		t.Fatalf("undo clobbered fresh history: %v", m.prefs.Recent)
 	}
 }
 
 func TestNativePlaylistUndoAndStorageFailure(t *testing.T) {
 	app, m := nativeTestApp(t, 390, 844)
+	id := seedNeteaseTrack(t, app, m, "r:netease:701", "晚潮来信")
 	runState(app, m, func() {
 		m.submit("create", "旅行", "")
-		m.tab("search")
-		m.action("song", "d:letter")
+		m.selected = id
 		m.navTo("add")
 	})
 	app.Press("id:row-user:1")
-	if !slices.Equal(m.prefs.Mixes[0].Songs, []string{"d:letter"}) {
+	if !slices.Equal(m.prefs.Mixes[0].Songs, []string{id}) {
 		t.Fatal("could not add to playlist")
 	}
 	app.Press("id:row-user:1")
@@ -176,51 +205,27 @@ func TestNativePlaylistUndoAndStorageFailure(t *testing.T) {
 	}
 }
 
-func TestNativeOfflineSearchAndDisclosure(t *testing.T) {
-	app, m := nativeTestApp(t, 320, 568)
+func TestNativeSettingsAndCleanTabs(t *testing.T) {
+	app, _ := nativeTestApp(t, 320, 568)
+	app.Find("id:tab-home")
+	app.Find("id:tab-search")
+	app.Find("id:tab-settings")
+	if len(app.Query("id:tab-local")) != 0 {
+		t.Fatal("removed local tab should not appear")
+	}
 	app.Press("id:tab-settings")
-	if len(app.Query("id:row-connection")) != 0 {
-		t.Fatal("advanced connection shown in demo")
+	app.Find("id:row-login")
+	app.Find("id:row-cache")
+	if len(app.Query("id:row-connection")) != 0 || len(app.Query("id:row-plugins")) != 0 {
+		t.Fatal("removed gateway settings should not appear")
+	}
+	if len(app.Query("id:mode-demo")) != 0 || len(app.Query("id:mode-live")) != 0 {
+		t.Fatal("removed demo/live mode toggles should not appear in settings")
 	}
 	app.Press("id:row-login")
-	app.Press("id:auth-start")
-	if len(app.Query("id:auth-start")) != 0 || len(app.Query("id:auth-approve")) != 0 {
-		t.Fatal("wrong step exposed")
-	}
-	app.Press("id:auth-scan")
-	app.Find("id:auth-approve")
-	if len(app.Query("id:auth-scan")) != 0 || len(app.Query("id:demo-qr")) != 0 {
-		t.Fatal("obsolete step visible")
-	}
-	runState(app, m, func() { m.demoExpires = time.Now().Add(-time.Second) })
-	app.Press("id:auth-approve")
-	app.Find("text:授权码已过期，请重新获取。")
 	app.Find("id:auth-start")
-	app.Press("id:tab-settings")
-	app.Press("id:mode-live")
-	app.Find("id:row-connection")
-	app.Press("id:row-login")
-	app.Find("id:login-connect")
-	if len(app.Query("id:auth-start")) != 0 {
-		t.Fatal("offered unusable login")
-	}
-	audioFile, _ := filepath.Abs("resources/audio/sun-00.mp3")
-	var id string
-	var err error
-	runState(app, m, func() { s, e := m.local.Import(audioFile, "本地夜曲.mp3", false); id = "l:" + s.ID; err = e })
-	if err != nil {
-		t.Fatal(err)
-	}
-	app.Press("id:tab-search")
-	app.Clear("id:search-input")
-	app.Commit("id:search-input", "夜曲")
-	app.Submit("id:search-input")
-	app.Find("id:track-" + id)
-	app.Press("id:show-sources")
-	app.Press("id:filter-local")
-	app.Find("id:track-" + id)
-	if m.problem != "" || m.filter != "local" || m.searchBusy {
-		t.Fatal("local search required account")
+	if len(app.Query("id:demo-qr")) != 0 || len(app.Query("id:auth-scan")) != 0 || len(app.Query("id:auth-approve")) != 0 {
+		t.Fatal("removed demo login controls should not appear")
 	}
 }
 

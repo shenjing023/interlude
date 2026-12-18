@@ -32,9 +32,9 @@ export function Caption(p:{label:string;end?:string}){
    {!!p.end&&<Text style={{fontSize:11.5,color:"#666D77",numberOfLines:1}}>{p.end}</Text>}
  </View>;
 }
-export function Row(p:{data:nativeRow;index:number;accent:string}){
- const d=()=>p.data, key=()=>d().action, toggle=()=>key()==="plugin", info=()=>key()==="source-info";
- const id=()=>["play","favorite","play-next","enqueue","remove-local"].includes(key()||"")?key():d().id;
+export function Row(p:{data:nativeRow;index:number;accent:string;onPress?:()=>void}){
+ const d=()=>p.data, key=()=>d().action;
+ const id=()=>["play","play-list","favorite","play-next","enqueue"].includes(key()||"")?key():d().id;
  const symbol=():Glyph=>{
     switch(key()){
       case "play":case "play-list":case "pick":return "power";
@@ -45,30 +45,27 @@ export function Row(p:{data:nativeRow;index:number;accent:string}){
     }
     switch(d().id){
       case "daily":return "today";case "recommend":return "sound";case "cloud":return "cloud";
-      case "create":case "add":case "import":return "plus";case "login":return "account";
-      case "plugins":case "connection":case "source":return "connect";
+      case "create":case "add":return "plus";case "login":return "account";
+      case "cache":return "local";
     }
     return "album";
  };
  const decorated=()=>["nav-account","play-list","list","play","pick","favorite","play-next","enqueue"].includes(key()||"")||
-   ["add","create","import","login","plugins","connection","source"].includes(d().id||"");
- const status=()=>toggle()?(d().on?"已开启":"已关闭"):d().on?(key()==="pick"?"正在使用":key()==="add-to"?"已添加":"已选"):"";
- return <View testID={"row-"+(id()||p.index)} role={info()?"text":"button"} accessible={true} focusable={!info()}
-   accessibilityLabel={[d().label,d().note,status()].filter(Boolean).join("，")} onPress={()=>{if(!info())action(key()||"",d().id||"");}}
-   accessibilityState={toggle()?{selected:!!d().on}:undefined}
-   focusVisibleStyle={{borderColor:p.accent,borderWidth:1}} pressedStyle={{backgroundColor:info()?dark:card}}
+   ["add","create","login","cache"].includes(d().id||"");
+ const status=()=>d().on?(key()==="pick"?"正在使用":key()==="add-to"?"已添加":"已选"):"";
+ return <View testID={"row-"+(id()||p.index)} role="button" accessible={true} focusable={true}
+   accessibilityLabel={[d().label,d().note,status()].filter(Boolean).join("，")} onPress={()=>{if(p.onPress){p.onPress();return;}action(key()||"",d().id||"");}}
+   focusVisibleStyle={{borderColor:p.accent,borderWidth:1}} pressedStyle={{backgroundColor:card}}
    style={{...row,minHeight:d().note?66:56,gap:13,paddingVertical:10,borderBottomWidth:1,borderBottomColor:hairline}}>
    {decorated()&&<View style={{width:36,height:36,borderRadius:12,backgroundColor:"rgba(255,255,255,0.045)",borderWidth:1,borderColor:edge,alignItems:"center",justifyContent:"center"}}>
     <Icon glyph={symbol()} size={18} tint={p.accent}/>
    </View>}
    <View style={{flex:1,gap:4}}>
-    <Text style={{color:info()?ash:key()==="remove-local"?"#E89A8C":paper,fontWeight:"600",fontSize:15,numberOfLines:2}}>{d().label}</Text>
+    <Text style={{color:paper,fontWeight:"600",fontSize:15,numberOfLines:2}}>{d().label}</Text>
     {!!d().note&&<Text style={{fontSize:12.5,color:ash,lineHeight:18,numberOfLines:3}}>{d().note}</Text>}
    </View>
    {!!status()&&<Text style={{fontSize:12,color:d().on?p.accent:ash}}>{status()}</Text>}
-   {toggle()?<View style={{height:24,width:42,padding:3,borderRadius:12,backgroundColor:d().on?p.accent:"#262C34",alignItems:d().on?"flex-end":"flex-start"}}>
-     <View style={{width:18,height:18,borderRadius:9,backgroundColor:d().on?dark:ash}}/>
-   </View>:!info()&&!d().on&&<Icon glyph="right" size={15} tint="#5E646D"/>}
+   {!d().on&&<Icon glyph="right" size={15} tint="#5E646D"/>}
  </View>;
 }
 function time(sec:number){
@@ -77,16 +74,19 @@ function time(sec:number){
 }
 export function Track(p:{data:nativeTrack;index:number;queue?:boolean;current?:boolean;readOnly?:boolean;accent:string}){
  const d=()=>p.data, id=()=>d().id||"";
- const label=()=>[p.current?"当前曲目":"",d().title,d().artist,d().liked?"已喜欢":""].filter(Boolean).join("，");
+ const label=()=>[p.current?"当前曲目":"",d().title,d().vip?"VIP":"",d().artist,d().liked?"已喜欢":""].filter(Boolean).join("，");
  return <View style={{...row,gap:6,minHeight:64,paddingHorizontal:p.current?10:0,borderRadius:p.current?14:0,backgroundColor:p.current?"rgba(123,181,183,0.09)":"transparent",borderWidth:p.current?1:0,borderColor:p.current?"rgba(123,181,183,0.20)":"transparent",borderBottomWidth:1,borderBottomColor:p.current?"rgba(123,181,183,0.20)":hairline}}>
   <View testID={"track-"+id()} role={p.readOnly?"text":"button"} accessible={true} focusable={!p.readOnly}
    accessibilityLabel={label()} onPress={()=>{if(!p.readOnly)action("play",id());}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}
    style={{...row,justifyContent:"flex-start",flex:1,minHeight:60,gap:12}} pressedStyle={{opacity:.72}}>
    <View style={{width:28,alignItems:"center",justifyContent:"center"}}>
-    {p.current?<Icon glyph="sound" tint={p.accent} size={19}/>:<Text style={{color:"#666C75",fontFamily:"monospace",fontSize:11.5}}>{String(p.index+1).padStart(2,"0")}</Text>}
+    {p.current?<Icon glyph="sound" tint={p.accent} size={19}/>:<Text style={{color:d().vip?"#C99E57":"#666C75",fontFamily:"monospace",fontSize:11.5}}>{String(p.index+1).padStart(2,"0")}</Text>}
    </View>
    <View style={{flex:1,gap:4}}>
-    <Text style={{color:p.current?p.accent:paper,fontSize:15,fontWeight:"600",numberOfLines:1}}>{d().title}</Text>
+    <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
+     <Text style={{color:p.current?p.accent:paper,fontSize:15,fontWeight:"600",numberOfLines:1,flexShrink:1}}>{d().title}</Text>
+     {!!d().vip&&<View style={{paddingHorizontal:5.5,paddingVertical:1.5,borderRadius:5,backgroundColor:"rgba(228,184,106,0.14)",borderWidth:1,borderColor:"rgba(228,184,106,0.38)"}}><Text style={{color:"#E4B86A",fontSize:9.5,fontWeight:"700",letterSpacing:.6,fontFamily:"monospace"}}>VIP</Text></View>}
+    </View>
     <Text style={{color:ash,fontSize:12.5,numberOfLines:1}}>{[d().artist,d().note].filter(Boolean).join(" · ")}</Text>
    </View>
    {!!d().liked&&<Icon glyph="heart" size={14} tint={p.accent} filled={true}/>}
@@ -117,18 +117,17 @@ export function Hero(p:{styleKey?:string;accent:string;leftHand?:boolean}){
     c.fillRect(0,0,b.width,b.height);
   }}/>
   <View testID="home-hero" role="button" accessible={true} focusable={true}
-   onPress={()=>action("list","samples")} accessibilityLabel={"打开歌单："+singleTheme.label} pressedStyle={{opacity:.78}}
+   onPress={()=>action("nav-account","daily")} accessibilityLabel="打开每日推荐" pressedStyle={{opacity:.78}}
    focusVisibleStyle={{borderWidth:2,borderColor:p.accent}} style={{flex:1,justifyContent:"flex-end",alignItems:p.leftHand?"flex-end":"flex-start",padding:20,paddingLeft:p.leftHand?82:20,paddingRight:p.leftHand?20:82,gap:8}}>
    <View style={{paddingHorizontal:10,paddingVertical:4,borderRadius:999,backgroundColor:"rgba(11,13,15,0.52)",borderWidth:1,borderColor:"rgba(255,255,255,0.12)"}}>
     <Text style={{color:p.accent,letterSpacing:1.6,fontSize:10.5,fontWeight:"600",fontFamily:"monospace"}}>HORIZON MIST</Text>
    </View>
    <View style={{gap:4,alignItems:p.leftHand?"flex-end":"flex-start"}}>
     <Text style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:32,letterSpacing:.5,numberOfLines:1}}>{singleTheme.label}</Text>
-    <Text style={{color:"#A0A6AE",fontSize:12.5,numberOfLines:1}}>精选曲目 · 拇指往下全可达</Text>
    </View>
   </View>
-  <View testID="hero-play" role="button" focusable={true} accessible={true} accessibilityLabel={"播放整张歌单："+singleTheme.label}
-   onPress={()=>action("play-list","samples")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:2,borderColor:p.accent}}
+  <View testID="hero-play" role="button" focusable={true} accessible={true} accessibilityLabel="打开每日推荐"
+   onPress={()=>action("nav-account","daily")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:2,borderColor:p.accent}}
    style={{position:"absolute",bottom:20,...(p.leftHand?{left:18}:{right:18}),width:52,height:52,borderRadius:26,backgroundColor:"#F2F0E8",justifyContent:"center",alignItems:"center"}}>
    <Icon glyph="power" size={23} tint={dark}/>
   </View>
@@ -154,7 +153,7 @@ export function Home(p:{s:nativeScreen;accent:string}){
    </View>)}
   </View>
 
-  <Caption label="探索" end={p.s.demo?"离线演示":p.s.configured?"在线服务":"尚未连接"}/>
+  <Caption label="探索" end={p.s.auth==="connected"?"网易云已登录":"未登录"}/>
   {/* Visual 3-card discovery shelf instead of flat settings-like rows */}
   <View style={{...row,gap:10,alignItems:"stretch"}}>
    {rows().slice(2,5).map((d)=><View testID={"row-"+d.id} role="button" focusable={true} accessible={true}

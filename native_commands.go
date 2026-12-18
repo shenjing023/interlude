@@ -100,15 +100,13 @@ func (a *nativeApp) command(raw, filter string) bool {
 		}
 		a.navTo("player")
 	case "队列":
-		a.navTo("queue")
+		a.openSheet("queue")
 	case "歌词":
-		a.navTo("lyrics")
+		a.navTo("player")
 	case "最近":
 		a.navTo("recent")
 	case "收藏":
 		a.navTo("likes")
-	case "导入":
-		a.navTo("import")
 	case "撤销":
 		if a.message == nil || a.message.restore == nil {
 			a.fail("暂时没有可以撤销的操作")
@@ -134,9 +132,7 @@ func (a *nativeApp) primaryTab() string {
 		switch name {
 		case "result", "empty", "search":
 			return "search"
-		case "local", "import":
-			return "local"
-		case "settings", "plugins", "connection", "login":
+		case "settings", "login":
 			return "settings"
 		case "home":
 			return "home"
@@ -157,18 +153,8 @@ func (a *nativeApp) push(route string) {
 		return
 	}
 	if route == "player" {
-		// Chosen source -> acknowledgement -> player is one operation.
-		// Collapse the temporary sheets and avoid nested player/queue loops.
-		if a.route == "source" || a.route == "fallback" {
-			if n := len(a.nav); n > 0 && a.nav[n-1].route == "source" {
-				a.nav = a.nav[:n-1]
-			}
-		}
 		if i := slices.IndexFunc(a.nav, func(f nativeLocation) bool { return f.route == "player" }); i >= 0 {
 			a.nav = a.nav[:i]
-			return
-		}
-		if a.route == "source" || a.route == "fallback" {
 			return
 		}
 	}

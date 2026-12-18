@@ -1,0 +1,104 @@
+package audiocache
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestLRUEvictionAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	// Limit to 100 bytes so 3x 40-byte tracks trigger LRU eviction.
+	c, err := Open(dir, 100)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	if _, err := c.Put("r:netease:1", "mp3", bytes.NewReader(bytes.Repeat([]byte("a"), 40)), ""); err != nil {
+		t.Fatalf("Put 1: %v", err)
+	}
+	if _, err := c.Put("r:netease:2", "mp3", bytes.NewReader(bytes.Repeat([]byte("b"), 40)), ""); err != nil {
+		t.Fatalf("Put 2: %v", err)
+	}
+	// Touch track 1 so track 2 becomes the least-recently-used tail.
+	if _, ok := c.Path("r:netease:1"); !ok {
+		t.Fatalf("expected track 1 in cache")
+	}
+	// Adding track 3 (40 bytes) brings total to 120 > 100 -> track 2 must be evicted.
+	if _, err := c.Put("r:netease:3", "flac", bytes.NewReader(bytes.Repeat([]byte("c"), 40)), "r:netease:3"); err != nil {
+		t.Fatalf("Put 3: %v", err)
+	}
+
+	if _, ok := c.Path("r:netease:2"); ok {
+		t.Fatalf("expected least-recently-used track 2 to be evicted")
+	}
+	p1, ok1 := c.Path("r:netease:1")
+	p3, ok3 := c.Path("r:netease:3")
+	if !ok1 || !ok3 {
+		t.Fatalf("expected tracks 1 and 3 to remain cached: ok1=%v ok3=%v", ok1, ok3)
+	}
+	if !strings.HasSuffix(p3, ".flac") {
+		t.Fatalf("expected .flac suffix, got %s", p3)
+	}
+	if _, err := os.Stat(p1); err != nil {
+		t.Fatalf("expected cached file on disk: %v", err)
+	}
+
+	count, total := c.Stats()
+	if count != 2 || total != 80 {
+		t.Fatalf("expected count=2 total=80, got count=%d total=%d", count, total)
+	}
+
+	// Re-open from disk to verify persistence.
+	c2, err := Open(dir, 100)
+	if err != nil {
+		t.Fatalf("re-Open: %v", err)
+	}
+	if _, ok := c2.Path("r:netease:1"); !ok {
+		t.Fatalf("expected track 1 persisted across restart")
+	}
+	if err := c2.Clear(); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+	if count, total := c2.Stats(); count != 0 || total != 0 {
+		t.Fatalf("expected empty cache after Clear, got count=%d total=%d", count, total)
+	}
+}
+
+func TestDownloadAndCacheHit(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Open(dir, DefaultMaxBytes)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	hits := 0
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hits++
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("fake-mp3-audio-payload")),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+	p1, err := c.Download(context.Background(), client, "r:netease:502", "https://example.invalid/502.mp3", "mp3", "")
+	if err != nil || p1 == "" {
+		t.Fatalf("Download 1: path=%q err=%v", p1, err)
+	}
+	p2, err := c.Download(context.Background(), client, "r:netease:502", "https://example.invalid/502.mp3", "mp3", "")
+	if err != nil || p2 != p1 {
+		t.Fatalf("Download 2: path=%q err=%v", p2, err)
+	}
+	if hits != 1 {
+		t.Fatalf("expected 1 network fetch (second call hits cache), got %d", hits)
+	}
+}

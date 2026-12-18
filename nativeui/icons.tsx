@@ -1,7 +1,7 @@
 import { Canvas } from "nsgo";
 import type { CanvasRenderingContext2D as Draw } from "nsgo";
 
-export type Glyph = "down" | "up" | "heart" | "forward" | "backward" | "power" | "sound" | "left" | "right" | "close" | "more" | "plus" | "home" | "search" | "local" | "settings" | "queue" | "clock" | "today" | "album" | "cloud" | "account" | "connect";
+export type Glyph = "down" | "up" | "heart" | "forward" | "backward" | "power" | "sound" | "left" | "right" | "close" | "more" | "plus" | "home" | "search" | "local" | "settings" | "queue" | "clock" | "today" | "album" | "cloud" | "account" | "connect" | "repeat" | "repeat-one" | "shuffle";
 
 function triangle(c: Draw, a: number, y: number, b: number, yy: number, d: number, y3: number) {
   c.beginPath(); c.moveTo(a, y); c.lineTo(b, yy); c.lineTo(d, y3); c.closePath(); c.fill();
@@ -79,6 +79,22 @@ export function Icon(props: { glyph: Glyph; tint: string; size?: number; filled?
     }
     case "sound":
       [12, 8, 16, 10].forEach((h, i) => c.fillRect(3 + 5.1 * i, 12 - h / 2, 2.4, h)); break;
+    case "repeat":
+    case "repeat-one":
+      c.beginPath(); c.moveTo(4, 11); c.lineTo(4, 8); c.quadraticCurveTo(4, 6, 6, 6); c.lineTo(19, 6); c.stroke();
+      c.beginPath(); c.moveTo(16.5, 3.5); c.lineTo(19.5, 6); c.lineTo(16.5, 8.5); c.stroke();
+      c.beginPath(); c.moveTo(20, 13); c.lineTo(20, 16); c.quadraticCurveTo(20, 18, 18, 18); c.lineTo(5, 18); c.stroke();
+      c.beginPath(); c.moveTo(7.5, 15.5); c.lineTo(4.5, 18); c.lineTo(7.5, 20.5); c.stroke();
+      if (props.glyph === "repeat-one") {
+        c.beginPath(); c.moveTo(11, 10.2); c.lineTo(12.4, 9); c.lineTo(12.4, 15); c.moveTo(11, 15); c.lineTo(13.8, 15); c.stroke();
+      }
+      break;
+    case "shuffle":
+      c.beginPath(); c.moveTo(3.5, 7); c.lineTo(7.5, 7); c.bezierCurveTo(11, 7, 12.5, 17, 16, 17); c.lineTo(20, 17); c.stroke();
+      c.beginPath(); c.moveTo(17.5, 14.5); c.lineTo(20, 17); c.lineTo(17.5, 19.5); c.stroke();
+      c.beginPath(); c.moveTo(3.5, 17); c.lineTo(7.5, 17); c.bezierCurveTo(11, 17, 12.5, 7, 16, 7); c.lineTo(20, 7); c.stroke();
+      c.beginPath(); c.moveTo(17.5, 4.5); c.lineTo(20, 7); c.lineTo(17.5, 9.5); c.stroke();
+      break;
     }
   }} />;
 }

@@ -76,13 +76,13 @@ func (p *controller) ensure() {
 			}
 		},
 		AudioSession:     core.AudioSessionPlayback,
-		ProgressInterval: 350 * time.Millisecond,
+		ProgressInterval: 200 * time.Millisecond,
 		OnProgress: func(pos, _ time.Duration) {
 			if active != p.gen {
 				return
 			}
 			p.position = pos
-			if time.Since(p.lastEvent) > 570*time.Millisecond {
+			if time.Since(p.lastEvent) > 180*time.Millisecond {
 				p.send("state", false, "")
 			}
 		},
