@@ -2,7 +2,7 @@
 
 从忙碌里抽出一小段时间，听一首歌。
 
-**Interlude · 间奏** 是一款面向 Android 的极简原生音乐播放器，基于 Go + [NSGo](https://nsgo.dev/) + [NSGo TSX](https://nsgo.dev/tsx/docs/) 构建，采用单一深色主题 **雾窗地平 · Horizon Mist**，专注单手操作与无干扰听歌体验。
+**Interlude · 间奏** 是一款移动端的极简原生音乐播放器，基于 Go + [NSGo](https://nsgo.dev/) + [NSGo TSX](https://nsgo.dev/tsx/docs/) 构建，采用单一深色主题 **雾窗地平 · Horizon Mist**，专注单手操作与无干扰听歌体验。
 
 ## 核心特性
 
