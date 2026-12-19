@@ -105,7 +105,7 @@ func (a *nativeApp) refresh() {
 	likes := a.likeIDs()
 	p := a.problem
 	n := a.notice
-	s := nativeScreen{Route: a.route, ListID: a.playlist, ActiveTab: a.primaryTab(), Current: a.current, QueueSize: len(queue), QueueTitle: a.queueTitle(), QueueEditable: a.queueIsLikes(), AppVersion: cachedAppVersion, Sheet: a.sheet, QueueOpen: a.sheet == "queue", PlayMode: a.playMode(), Prompt: a.prompt, Theme: a.theme, CanBack: len(a.nav) > 0, Selected: a.selected,
+	s := nativeScreen{Route: a.route, ListID: a.playlist, ActiveTab: a.primaryTab(), Current: a.current, QueueSize: len(queue), QueueTitle: a.queueTitle(), QueueEditable: a.queueIsLikes(), HeartbeatActive: a.isHeartbeatQueue(), HeartbeatBusy: a.heartBusy, AppVersion: cachedAppVersion, Sheet: a.sheet, QueueOpen: a.sheet == "queue", PlayMode: a.playMode(), Prompt: a.prompt, Theme: a.theme, CanBack: len(a.nav) > 0, Selected: a.selected,
 		Query: a.query, Filter: a.filter, Problem: p, Notice: n, Auth: a.authStatus, Handle: a.handle, QR: a.qr, LeftHand: a.prefs.LeftHand,
 		SheetRows: []nativeRow{}, Rows: []nativeRow{}, Tracks: []nativeTrack{}, QueueTracks: []nativeTrack{}, SearchHistory: slices.Clone(a.prefs.SearchHistory)}
 	switch a.sheet {
@@ -186,6 +186,13 @@ func (a *nativeApp) refresh() {
 		if m, ok := a.collection(a.playlist); ok {
 			s.Playlist = m.Name
 			s.Tracks = a.tracks(m.Songs)
+			if m.SpecialType == 5 && len(m.Songs) > 0 {
+				if a.isHeartbeatQueue() {
+					s.Rows = []nativeRow{rowFor(m.ID, "退出心动模式", "恢复常规歌单播放队列", "heartbeat-exit")}
+				} else {
+					s.Rows = []nativeRow{rowFor(m.ID, "开启心动模式", "基于红心歌曲智能混排相似新歌", "heartbeat")}
+				}
+			}
 		}
 		if a.sheet != "login" {
 			s.Busy = a.authBusy
@@ -293,6 +300,14 @@ func (a *nativeApp) action(kind, id string) {
 		}
 	case "list":
 		a.list(id)
+	case "heartbeat":
+		if a.isHeartbeatQueue() {
+			a.stopHeartbeat()
+		} else {
+			a.startHeartbeat(id)
+		}
+	case "heartbeat-exit":
+		a.stopHeartbeat()
 	case "play-likes":
 		a.clearPlayContext()
 		for _, t := range a.likeIDs() {

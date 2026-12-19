@@ -51,13 +51,14 @@ type nativeRow struct {
 }
 type nativeCollection struct {
 	ID, Name, Note, Cover, Badge string
+	SpecialType                  int
 	Songs                        []string
 }
 type nativeScreen struct {
 	ListID, ActiveTab, Feedback, Current, NextTitle, PlayMode, CacheSize, AppVersion   string
 	QueueTitle                                                                         string
 	Sheet                                                                              string
-	CanUndo, QueueOpen, QueueEditable                                                  bool
+	CanUndo, QueueOpen, QueueEditable, HeartbeatActive, HeartbeatBusy                  bool
 	Prompt, QueueSize, CacheCount                                                      int
 	Route, Theme, Problem, Query, Filter, Notice, Selected, Playlist, Auth, Handle, QR string
 	CanBack, Busy, Random, LeftHand                                                    bool
@@ -115,6 +116,11 @@ type nativeApp struct {
 	lastSavedTrack                       string
 	lastSavedPosSec                      float64
 	searchEpoch, accountEpoch, playEpoch uint64
+	heartEpoch                           uint64
+	heartBusy                            bool
+	heartPlaylistID                      string
+	heartPrevTitle                       string
+	heartPrevIDs                         []string
 	fallbackEpoch                        uint64
 	fallbackFor                          string
 	fallbackBusy                         bool
@@ -547,6 +553,9 @@ func (a *nativeApp) queueTitle() string {
 }
 func (a *nativeApp) queueIsLikes() bool {
 	return len(a.playCtxIDs) == 0
+}
+func (a *nativeApp) isHeartbeatQueue() bool {
+	return len(a.playCtxIDs) > 0 && a.playCtxTitle == "心动模式"
 }
 func (a *nativeApp) clearPlayContext() {
 	a.playCtxTitle = ""

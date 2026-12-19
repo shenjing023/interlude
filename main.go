@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -22,11 +23,35 @@ type controller struct {
 	nativeItem       *playbackItem
 	nativeAdvance    func(dir int, play, ended bool)
 	player           *audio.Player
-	streamInput      *stream.Input
-	position                   time.Duration
-	lastEvent                  time.Time
+	streamInput                 *stream.Input
+	bufferTimer                 *time.Timer
+	position                    time.Duration
+	lastEvent                   time.Time
 	playing, session, buffering bool
-	gen                        uint64
+	gen                         uint64
+}
+
+const streamBufferTimeout = 8 * time.Second
+
+func (p *controller) stopBufferTimer() {
+	if p.bufferTimer != nil {
+		p.bufferTimer.Stop()
+		p.bufferTimer = nil
+	}
+}
+
+func (p *controller) armBufferTimer(active uint64) {
+	p.stopBufferTimer()
+	if !p.buffering {
+		return
+	}
+	p.bufferTimer = time.AfterFunc(streamBufferTimeout, func() {
+		p.cx.Post(func() {
+			if active == p.gen && p.playing && p.buffering {
+				p.failed(errors.New("buffering timeout"))
+			}
+		})
+	})
 }
 
 func (p *controller) ensure() {
@@ -74,6 +99,7 @@ func (p *controller) ensure() {
 			p.position = pos
 			if p.buffering && pos > 0 {
 				p.buffering = false
+				p.stopBufferTimer()
 				p.notify("")
 				return
 			}
@@ -87,6 +113,7 @@ func (p *controller) ensure() {
 			}
 			p.playing = false
 			p.buffering = false
+			p.stopBufferTimer()
 			p.publish()
 			p.notify("")
 		},
@@ -111,6 +138,7 @@ func (p *controller) failed(err error) {
 	if !p.playing {
 		return
 	}
+	p.stopBufferTimer()
 	p.playing = false
 	p.buffering = false
 	log.Printf("native playback failed: %T", err)
@@ -120,6 +148,7 @@ func (p *controller) failed(err error) {
 
 func (p *controller) closePlayer() {
 	p.gen++
+	p.stopBufferTimer()
 	if p.player != nil {
 		p.player.Close()
 		p.player = nil
@@ -145,12 +174,14 @@ func (p *controller) set(v bool) {
 		p.playing = true
 		p.publish()
 		g := p.gen
+		p.armBufferTimer(g)
 		p.player.Play(func(err error) {
 			if err != nil && g == p.gen {
 				p.failed(err)
 			}
 		})
 	} else {
+		p.stopBufferTimer()
 		if p.player != nil {
 			p.player.Pause()
 		}

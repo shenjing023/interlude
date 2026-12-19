@@ -262,15 +262,31 @@ func (c *Client) AudioURL(ctx context.Context, bvid string) (Stream, error) {
 		dur = playRes.Data.Timelength / 1000
 	}
 
+	isPCDN := func(raw string) bool {
+		low := strings.ToLower(raw)
+		return strings.Contains(low, ".mcdn.bilivideo.") || strings.Contains(low, ".szbdyd.com") || strings.Contains(low, "pcdn")
+	}
 	pickTrackURL := func(a dashAudioTrack) string {
+		cands := make([]string, 0, 2+len(a.BackupURL))
 		if u := strings.TrimSpace(a.BaseURL); u != "" {
-			return u
+			cands = append(cands, u)
 		}
 		if u := strings.TrimSpace(a.BaseURL2); u != "" {
-			return u
+			cands = append(cands, u)
 		}
-		if len(a.BackupURL) > 0 {
-			return strings.TrimSpace(a.BackupURL[0])
+		for _, bu := range a.BackupURL {
+			if u := strings.TrimSpace(bu); u != "" {
+				cands = append(cands, u)
+			}
+		}
+		// Prefer official CDN (upos) nodes over PCDN/mcdn nodes, which frequently stall or reject concurrent connections.
+		for _, u := range cands {
+			if !isPCDN(u) {
+				return u
+			}
+		}
+		if len(cands) > 0 {
+			return cands[0]
 		}
 		return ""
 	}

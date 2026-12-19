@@ -158,7 +158,7 @@ func (a BilibiliAdapter) Resolve(ctx context.Context, rawID string) (Stream, err
 		Quality:  st.Quality,
 		Headers:  st.Headers,
 		Duration: st.Duration,
-		TTL:      45 * time.Minute,
+		TTL:      10 * time.Minute,
 	}, nil
 }
 

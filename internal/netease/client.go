@@ -57,14 +57,21 @@ type AccountInfo struct {
 
 // Playlist describes a NetEase playlist summary.
 type Playlist struct {
-	ID         string
-	Name       string
-	Subtitle   string
-	CoverURL   string
-	PlayCount  int64
-	TrackCount int
-	Creator    string
-	Subscribed bool
+	ID          string
+	Name        string
+	Subtitle    string
+	CoverURL    string
+	PlayCount   int64
+	TrackCount  int
+	Creator     string
+	Subscribed  bool
+	SpecialType int
+}
+
+// IntelligenceTrack represents an item returned by NetEase Heartbeat Mode.
+type IntelligenceTrack struct {
+	Track
+	Recommended bool
 }
 
 // Track describes a NetEase track item.
@@ -399,6 +406,7 @@ func (c *Client) UserPlaylists(ctx context.Context, sess Session, uid int64, lim
 			PlayCount   float64 `json:"playCount"`
 			TrackCount  int     `json:"trackCount"`
 			Subscribed  bool    `json:"subscribed"`
+			SpecialType int     `json:"specialType"`
 			Creator     struct {
 				UserID   int64  `json:"userId"`
 				Nickname string `json:"nickname"`
@@ -421,14 +429,15 @@ func (c *Client) UserPlaylists(ctx context.Context, sess Session, uid int64, lim
 			sub += " · 收藏自 " + strings.TrimSpace(p.Creator.Nickname)
 		}
 		out = append(out, Playlist{
-			ID:         strconv.FormatInt(p.ID, 10),
-			Name:       strings.TrimSpace(p.Name),
-			Subtitle:   sub,
-			CoverURL:   normalizeCoverURL(p.CoverImgURL),
-			PlayCount:  int64(p.PlayCount),
-			TrackCount: p.TrackCount,
-			Creator:    strings.TrimSpace(p.Creator.Nickname),
-			Subscribed: p.Subscribed,
+			ID:          strconv.FormatInt(p.ID, 10),
+			Name:        strings.TrimSpace(p.Name),
+			Subtitle:    sub,
+			CoverURL:    normalizeCoverURL(p.CoverImgURL),
+			PlayCount:   int64(p.PlayCount),
+			TrackCount:  p.TrackCount,
+			Creator:     strings.TrimSpace(p.Creator.Nickname),
+			Subscribed:  p.Subscribed,
+			SpecialType: p.SpecialType,
 		})
 	}
 	return out, nil
@@ -551,6 +560,74 @@ func (c *Client) DailySongs(ctx context.Context, sess Session) ([]Track, error) 
 		return nil, fmt.Errorf("获取每日推荐失败（code=%d）", res.Code)
 	}
 	return convertSongs(res.Data.DailySongs, nil), nil
+}
+
+// IntelligenceList fetches the NetEase Heartbeat Mode (心动模式) mixed queue
+// seeded from a liked song and the user's liked playlist (specialType == 5).
+func (c *Client) IntelligenceList(ctx context.Context, sess Session, songID, playlistID, startMusicID string, count int) ([]IntelligenceTrack, error) {
+	if !sess.Valid() {
+		return nil, errors.New("请先登录网易云音乐")
+	}
+	sid, err := strconv.ParseInt(strings.TrimSpace(songID), 10, 64)
+	if err != nil || sid <= 0 {
+		return nil, errors.New("种子歌曲编号无效")
+	}
+	pid, err := strconv.ParseInt(strings.TrimSpace(playlistID), 10, 64)
+	if err != nil || pid <= 0 {
+		return nil, errors.New("红心歌单编号无效")
+	}
+	startID := sid
+	if raw := strings.TrimSpace(startMusicID); raw != "" {
+		if parsed, pErr := strconv.ParseInt(raw, 10, 64); pErr == nil && parsed > 0 {
+			startID = parsed
+		}
+	}
+	if count <= 0 {
+		count = 1
+	}
+	body, _, err := c.postWEAPI(ctx, "/weapi/playmode/intelligence/list", map[string]any{
+		"songId":       sid,
+		"type":         "fromPlayOne",
+		"playlistId":   pid,
+		"startMusicId": startID,
+		"count":        count,
+	}, sess)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    []struct {
+			ID          int64    `json:"id"`
+			Recommended bool     `json:"recommended"`
+			SongInfo    *rawSong `json:"songInfo"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return nil, errors.New("无法解析心动模式歌单")
+	}
+	if res.Code != 200 {
+		if msg := strings.TrimSpace(res.Message); msg != "" {
+			return nil, errors.New(msg)
+		}
+		return nil, fmt.Errorf("获取心动模式失败（code=%d）", res.Code)
+	}
+	out := make([]IntelligenceTrack, 0, len(res.Data))
+	for _, item := range res.Data {
+		if item.SongInfo == nil {
+			continue
+		}
+		converted := convertSongs([]rawSong{*item.SongInfo}, nil)
+		if len(converted) == 0 {
+			continue
+		}
+		out = append(out, IntelligenceTrack{
+			Track:       converted[0],
+			Recommended: item.Recommended,
+		})
+	}
+	return out, nil
 }
 
 // PlaylistTracks fetches a playlist's first-page track list (capped at maxPlaylistTracks),

@@ -34,6 +34,7 @@ export function Row(p:{data:nativeRow;index:number;accent:string;onPress?:()=>vo
     switch(key()){
       case "play":case "play-list":case "pick":return "power";
       case "favorite":return "heart";
+      case "heartbeat":case "heartbeat-exit":return "heartbeat";
       case "enqueue":return "queue";
       case "play-next":return "forward";
       case "list":return "album";
@@ -45,7 +46,7 @@ export function Row(p:{data:nativeRow;index:number;accent:string;onPress?:()=>vo
     }
     return "album";
  };
- const decorated=()=>["nav-account","play-list","list","play","pick","favorite","play-next","enqueue"].includes(key()||"")||
+ const decorated=()=>["nav-account","play-list","list","play","pick","favorite","heartbeat","heartbeat-exit","play-next","enqueue"].includes(key()||"")||
    ["add","create","login","cache"].includes(d().id||"");
  const status=()=>d().on?(key()==="pick"?"正在使用":key()==="add-to"?"已添加":"已选"):"";
  return <View testID={"row-"+(id()||p.index)} role="button" accessible={true} focusable={true}
@@ -133,7 +134,7 @@ export function Track(p:{data:nativeTrack;index:number;queue?:boolean;queueEdita
   </View>)}
  </View>;
 }
-export function Hero(p:{countNote?:string;accent:string;leftHand?:boolean}){
+export function Hero(p:{countNote?:string;accent:string;leftHand?:boolean;heartbeatActive?:boolean;heartbeatBusy?:boolean}){
  return <View style={{height:268,borderRadius:24,overflow:"hidden",backgroundColor:dark,borderWidth:1,borderColor:"rgba(255,255,255,0.09)"}}>
   <Canvas style={{position:"absolute",left:0,right:0,bottom:0,top:0,pointerEvents:"none"}} draw={(c,b)=>{
     const z=Math.max(b.width/360,b.height/320);
@@ -159,6 +160,14 @@ export function Hero(p:{countNote?:string;accent:string;leftHand?:boolean}){
     <Text style={{color:"#F2F0E8",fontSize:32,fontWeight:"600",letterSpacing:.5,numberOfLines:1}}>我喜欢的音乐</Text>
    </View>
   </View>
+  <View testID="home-heartbeat" role="button" focusable={true} accessible={true}
+   accessibilityLabel={p.heartbeatBusy?"正在开启心动模式":p.heartbeatActive?"心动模式播放中，点按退出心动模式":"开启网易云心动模式"}
+   onPress={()=>action("heartbeat","")} pressedStyle={{opacity:.78,transform:[{scale:.94}]}} focusVisibleStyle={{borderWidth:2,borderColor:p.accent}}
+   style={{position:"absolute",top:16,...(p.leftHand?{left:16}:{right:16}),flexDirection:"row",alignItems:"center",gap:6,paddingHorizontal:12,minHeight:34,borderRadius:999,
+    backgroundColor:p.heartbeatActive?p.accent:"rgba(11,13,15,0.58)",borderWidth:1,borderColor:p.heartbeatActive?p.accent:"rgba(255,255,255,0.14)"}}>
+   <Icon glyph="heartbeat" size={15} tint={p.heartbeatActive?dark:p.accent}/>
+   <Text style={{color:p.heartbeatActive?dark:"#F2F0E8",fontSize:12,fontWeight:"600",letterSpacing:.3}}>{p.heartbeatBusy?"开启中…":p.heartbeatActive?"心动模式中":"心动模式"}</Text>
+  </View>
   <View testID="hero-play" role="button" focusable={true} accessible={true} accessibilityLabel="播放我喜欢的音乐"
    onPress={()=>action("play-likes","")} pressedStyle={{opacity:.82,transform:[{scale:.9}]}} focusVisibleStyle={{borderWidth:2,borderColor:p.accent}}
    style={{position:"absolute",bottom:18,...(p.leftHand?{left:16}:{right:16}),width:56,height:56,justifyContent:"center",alignItems:"center"}}>
@@ -170,7 +179,7 @@ export function Home(p:{s:nativeScreen;accent:string}){
  const rows=()=>p.s.rows||[];
  const discoverGlyph=(id?:string):Glyph=>id==="daily"?"today":id==="recommend"?"sound":id==="cloud"?"cloud":"album";
  return <View style={{gap:14}}>
-  <Hero countNote={rows()[0]?.note} accent={p.accent} leftHand={!!p.s.leftHand}/>
+  <Hero countNote={rows()[0]?.note} accent={p.accent} leftHand={!!p.s.leftHand} heartbeatActive={!!p.s.heartbeatActive} heartbeatBusy={!!p.s.heartbeatBusy}/>
 
   <Caption label="探索" end={p.s.auth==="connected"?"网易云已登录":"未登录"}/>
   <View style={{...row,gap:10,alignItems:"stretch"}}>

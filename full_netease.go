@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math/rand/v2"
 	"os"
 	"runtime"
 	"strconv"
@@ -267,6 +268,11 @@ func (a *nativeApp) pollNeteaseQR(manual bool) {
 				a.authKey = ""
 				a.authURL = ""
 				a.qr = ""
+				a.heartEpoch++
+				a.heartBusy = false
+				a.heartPlaylistID = ""
+				a.heartPrevTitle = ""
+				a.heartPrevIDs = nil
 				a.remoteMix = map[string]nativeCollection{}
 				a.remoteTrack = map[string]nativeTrack{}
 				a.remotePages = map[string][]string{}
@@ -301,6 +307,11 @@ func (a *nativeApp) logoutNetease() {
 	a.accountEpoch++
 	a.searchEpoch++
 	a.playEpoch++
+	a.heartEpoch++
+	a.heartBusy = false
+	a.heartPlaylistID = ""
+	a.heartPrevTitle = ""
+	a.heartPrevIDs = nil
 	a.authBusy = false
 	a.pollBusy = false
 	a.searchBusy = false
@@ -470,6 +481,10 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 				existing.ID = id
 				existing.Name = p.Name
 				existing.Note = p.Subtitle
+				existing.SpecialType = p.SpecialType
+				if p.SpecialType == 5 {
+					a.heartPlaylistID = p.ID
+				}
 				if p.CoverURL != "" {
 					existing.Cover = p.CoverURL
 				}
@@ -538,16 +553,289 @@ func (a *nativeApp) addDirectNetEaseTrack(t netease.Track) nativeTrack {
 	return v
 }
 
+func neteaseRawSongID(id string) (string, bool) {
+	if raw, ok := strings.CutPrefix(strings.TrimSpace(id), "r:netease:"); ok && raw != "" {
+		return raw, true
+	}
+	return "", false
+}
+
+func (a *nativeApp) startHeartbeat(playlistArg string) {
+	if a.ncm == nil {
+		return
+	}
+	if !a.ncmSession.Valid() || a.authStatus != "connected" {
+		a.openSheet("login")
+		a.notice = "登录网易云音乐后即可开启心动模式"
+		a.refresh()
+		return
+	}
+	if a.heartBusy {
+		return
+	}
+
+	pid := strings.TrimPrefix(strings.TrimSpace(playlistArg), "r:")
+	if pid == "" {
+		pid = a.heartPlaylistID
+	}
+	if pid == "" {
+		for _, m := range a.remoteMix {
+			if m.SpecialType == 5 && strings.HasPrefix(m.ID, "r:") {
+				pid = strings.TrimPrefix(m.ID, "r:")
+				break
+			}
+		}
+	}
+
+	var seedID string
+	if raw, ok := neteaseRawSongID(a.current); ok {
+		seedID = raw
+	}
+	if seedID == "" && pid != "" {
+		if m, ok := a.remoteMix["r:"+pid]; ok && len(m.Songs) > 0 {
+			cands := make([]string, 0, len(m.Songs))
+			for _, id := range m.Songs {
+				if raw, ok := neteaseRawSongID(id); ok && a.canPlay(id) {
+					cands = append(cands, raw)
+				}
+			}
+			if len(cands) > 0 {
+				seedID = cands[rand.IntN(len(cands))]
+			}
+		}
+	}
+	if seedID == "" {
+		cands := make([]string, 0, len(a.prefs.Likes))
+		for _, id := range a.likeIDs() {
+			if raw, ok := neteaseRawSongID(id); ok && a.canPlay(id) {
+				cands = append(cands, raw)
+			}
+		}
+		if len(cands) > 0 {
+			seedID = cands[rand.IntN(len(cands))]
+		}
+	}
+
+	a.heartEpoch++
+	epoch := a.heartEpoch
+	a.heartBusy = true
+	a.problem = ""
+	a.notice = "正在开启心动模式…"
+	a.refresh()
+
+	sess := a.ncmSession
+	go func() {
+		resolvedPID := pid
+		resolvedSeed := seedID
+		var seedTrack *netease.Track
+
+		if resolvedPID == "" {
+			lists, err := a.ncm.UserPlaylists(a.ctx, sess, sess.UserID, 100, 0)
+			if err != nil {
+				a.cx.Post(func() {
+					if epoch != a.heartEpoch {
+						return
+					}
+					a.heartBusy = false
+					a.notice = ""
+					a.fail(friendlyError(err, "无法读取网易云红心歌单，请稍后重试"))
+				})
+				return
+			}
+			for _, p := range lists {
+				if p.SpecialType == 5 && p.ID != "" {
+					resolvedPID = p.ID
+					break
+				}
+			}
+			if resolvedPID == "" {
+				for _, p := range lists {
+					if !p.Subscribed && p.ID != "" {
+						resolvedPID = p.ID
+						break
+					}
+				}
+			}
+		}
+		if resolvedPID == "" {
+			a.cx.Post(func() {
+				if epoch != a.heartEpoch {
+					return
+				}
+				a.heartBusy = false
+				a.notice = ""
+				a.fail("未找到网易云「我喜欢的音乐」歌单")
+			})
+			return
+		}
+
+		if resolvedSeed == "" {
+			detail, err := a.ncm.PlaylistTracks(a.ctx, sess, resolvedPID)
+			if err != nil {
+				a.cx.Post(func() {
+					if epoch != a.heartEpoch {
+						return
+					}
+					a.heartBusy = false
+					a.notice = ""
+					a.fail(friendlyError(err, "无法读取红心歌单曲目，请稍后重试"))
+				})
+				return
+			}
+			cands := make([]netease.Track, 0, len(detail.Tracks))
+			for _, tr := range detail.Tracks {
+				if !tr.Unavailable && tr.ID != "" {
+					cands = append(cands, tr)
+				}
+			}
+			if len(cands) == 0 && len(detail.Tracks) > 0 {
+				cands = detail.Tracks
+			}
+			if len(cands) == 0 {
+				a.cx.Post(func() {
+					if epoch != a.heartEpoch {
+						return
+					}
+					a.heartBusy = false
+					a.notice = ""
+					a.fail("网易云「我喜欢的音乐」里还没有歌曲")
+				})
+				return
+			}
+			pick := cands[rand.IntN(len(cands))]
+			resolvedSeed = pick.ID
+			seedTrack = &pick
+		}
+
+		items, err := a.ncm.IntelligenceList(a.ctx, sess, resolvedSeed, resolvedPID, resolvedSeed, 1)
+		a.cx.Post(func() {
+			if epoch != a.heartEpoch {
+				return
+			}
+			a.heartBusy = false
+			a.notice = ""
+			if err != nil {
+				a.fail(friendlyError(err, "暂时无法开启心动模式，请稍后重试"))
+				return
+			}
+			a.heartPlaylistID = resolvedPID
+			if seedTrack != nil {
+				a.addDirectNetEaseTrack(*seedTrack)
+			}
+			seen := make(map[string]struct{}, len(items)+1)
+			ids := make([]string, 0, len(items)+1)
+			seedFullID := "r:netease:" + resolvedSeed
+			if _, ok := a.rawTrack(seedFullID); ok {
+				seen[seedFullID] = struct{}{}
+				ids = append(ids, seedFullID)
+			}
+			recCount := 0
+			for _, item := range items {
+				v := a.addDirectNetEaseTrack(item.Track)
+				if item.Recommended {
+					recCount++
+					if v.Note != "" {
+						v.Note = "心动推荐 · " + v.Note
+					} else {
+						v.Note = "心动推荐"
+					}
+					a.remoteTrack[v.ID] = v
+				}
+				if _, dup := seen[v.ID]; dup {
+					continue
+				}
+				seen[v.ID] = struct{}{}
+				ids = append(ids, v.ID)
+			}
+			if len(ids) == 0 {
+				a.fail("心动模式暂未返回可播放曲目")
+				return
+			}
+			a.settleMessage()
+			if !a.isHeartbeatQueue() {
+				a.heartPrevTitle = a.playCtxTitle
+				a.heartPrevIDs = append([]string(nil), a.playCtxIDs...)
+			}
+			a.setPlayContext("心动模式", ids)
+			msg := fmt.Sprintf("已开启心动模式 · %d 首", len(ids))
+			if recCount > 0 {
+				msg = fmt.Sprintf("已开启心动模式 · %d 首（含 %d 首新推荐）", len(ids), recCount)
+			}
+			if a.current == seedFullID && a.p.playing {
+				a.inform(msg, nil, nil)
+				return
+			}
+			for _, id := range ids {
+				if a.canPlay(id) {
+					a.selected = id
+					a.playRemoteTrack(id, true, 0)
+					a.inform(msg, nil, nil)
+					return
+				}
+			}
+			a.fail("心动模式返回的曲目均暂无版权")
+		})
+	}()
+}
+
+func (a *nativeApp) stopHeartbeat() {
+	a.heartEpoch++
+	a.heartBusy = false
+	if !a.isHeartbeatQueue() {
+		a.refresh()
+		return
+	}
+	prevTitle := a.heartPrevTitle
+	prevIDs := a.heartPrevIDs
+	a.heartPrevTitle = ""
+	a.heartPrevIDs = nil
+	if len(prevIDs) > 0 && prevTitle != "心动模式" {
+		a.setPlayContext(prevTitle, prevIDs)
+	} else {
+		a.clearPlayContext()
+	}
+	a.inform("已退出心动模式", nil, nil)
+	a.refresh()
+}
+
+func (a *nativeApp) scheduleCacheRemoteTrack(id, rawURL, ext string, headers map[string]string) {
+	if a.cache == nil || id == "" || rawURL == "" {
+		return
+	}
+	if len(headers) == 0 {
+		a.cacheRemoteTrack(id, rawURL, ext, headers)
+		return
+	}
+	// Delay background caching briefly for header-authenticated streams (e.g. Bilibili CDN)
+	// so the downloader does not contend with the player's initial connection.
+	time.AfterFunc(2500*time.Millisecond, func() {
+		a.cx.Post(func() {
+			if a.cache == nil || a.cache.Has(id) {
+				return
+			}
+			a.cacheRemoteTrack(id, rawURL, ext, headers)
+		})
+	})
+}
+
 func (a *nativeApp) cacheRemoteTrack(id, rawURL, ext string, headers map[string]string) {
 	if a.cache == nil || id == "" || rawURL == "" {
 		return
 	}
 	keep := a.current
 	go func() {
-		if _, err := a.cache.DownloadWithHeaders(a.ctx, nil, id, rawURL, ext, keep, headers); err != nil {
+		p, err := a.cache.DownloadWithHeaders(a.ctx, nil, id, rawURL, ext, keep, headers)
+		if err != nil || p == "" {
 			return
 		}
 		a.cx.Post(func() {
+			// If the active track is still stuck buffering or errored out on the remote stream,
+			// seamlessly switch to the newly cached local file.
+			if a.current == id && (a.p.buffering || a.playErr != "") {
+				if src := a.sourceFor(id); src != "" {
+					a.assign(id, src, true, false)
+				}
+			}
 			a.refresh()
 		})
 	}()

@@ -205,3 +205,67 @@ func TestQRLoginAndPlaylistFlow(t *testing.T) {
 		t.Fatalf("SongLyrics: err=%v lyrics=%+v", err, lyrics)
 	}
 }
+
+func TestIntelligenceList(t *testing.T) {
+	var sawPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/weapi/playmode/intelligence/list":
+			_, _ = w.Write([]byte(`{
+				"code": 200,
+				"data": [
+					{
+						"id": 101,
+						"recommended": false,
+						"songInfo": {
+							"id": 101,
+							"name": "老歌红心",
+							"dt": 210000,
+							"fee": 0,
+							"ar": [{"name": "歌手A"}],
+							"al": {"name": "专辑A", "picUrl": "http://example.invalid/a.jpg"}
+						}
+					},
+					{
+						"id": 202,
+						"recommended": true,
+						"songInfo": {
+							"id": 202,
+							"name": "心动新歌",
+							"dt": 195000,
+							"fee": 1,
+							"ar": [{"name": "歌手B"}],
+							"al": {"name": "专辑B", "picUrl": "https://example.invalid/b.jpg"}
+						}
+					}
+				]
+			}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{BaseURL: srv.URL, InterfaceURL: srv.URL, HTTP: srv.Client()}
+	items, err := client.IntelligenceList(context.Background(), Session{MusicU: "u123"}, "101", "9999", "", 1)
+	if err != nil {
+		t.Fatalf("IntelligenceList: %v", err)
+	}
+	if sawPath != "/weapi/playmode/intelligence/list" {
+		t.Fatalf("unexpected path: %q", sawPath)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(items))
+	}
+	if items[0].ID != "101" || items[0].Recommended || items[0].VIP {
+		t.Fatalf("unexpected item[0]: %+v", items[0])
+	}
+	if items[1].ID != "202" || !items[1].Recommended || !items[1].VIP {
+		t.Fatalf("unexpected item[1]: %+v", items[1])
+	}
+	if _, err := client.IntelligenceList(context.Background(), Session{}, "101", "9999", "", 1); err == nil {
+		t.Fatal("expected error when session is invalid")
+	}
+}

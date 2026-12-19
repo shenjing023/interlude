@@ -63,6 +63,28 @@ function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; 
             {p.s.queueTitle || "我喜欢的音乐"}
           </Text>
           <Text style={{ color: ash, fontSize: 12, fontFamily: "monospace" }}>{p.s.queueSize + " 首"}</Text>
+          {!!p.s.heartbeatActive && (
+            <View
+              testID="queue-exit-heartbeat"
+              role="button"
+              accessible={true}
+              focusable={true}
+              accessibilityLabel="退出心动模式"
+              onPress={() => action("heartbeat-exit", "")}
+              pressedStyle={{ opacity: 0.72, transform: [{ scale: 0.95 }] }}
+              style={{
+                marginLeft: "auto",
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: "rgba(123,181,183,0.16)",
+                borderWidth: 1,
+                borderColor: p.accent,
+              }}
+            >
+              <Text style={{ color: p.accent, fontSize: 11.5, fontWeight: "600" }}>退出心动</Text>
+            </View>
+          )}
         </View>
         {!!p.s.nextTitle && (
           <Text style={{ color: p.accent, fontSize: 12, numberOfLines: 1 }}>{"下一首 · " + p.s.nextTitle}</Text>

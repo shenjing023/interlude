@@ -366,6 +366,8 @@ func (a *nativeApp) saveFallback(neteaseID, fallbackID string) {
 }
 
 func (a *nativeApp) resolveWithFallback(id string, provider source.AudioSource, rawID string, track nativeTrack, pinned string) (source.Stream, string, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
 	target := source.Track{
 		ID:      id,
 		Title:   track.Title,
@@ -374,13 +376,13 @@ func (a *nativeApp) resolveWithFallback(id string, provider source.AudioSource, 
 		Source:  provider.Key(),
 	}
 	if provider.Key() == "netease" && pinned != "" && a.sources != nil {
-		if fb, matched, ok := a.sources.ResolveFallback(a.ctx, target, "netease", pinned); ok {
+		if fb, matched, ok := a.sources.ResolveFallback(ctx, target, "netease", pinned); ok {
 			return fb, matched.ID, nil
 		}
 	}
-	st, err := provider.Resolve(a.ctx, rawID)
+	st, err := provider.Resolve(ctx, rawID)
 	if provider.Key() == "netease" && a.sources != nil && (err != nil || st.URL == "" || st.Trial) {
-		if fb, matched, ok := a.sources.ResolveFallback(a.ctx, target, "netease", ""); ok {
+		if fb, matched, ok := a.sources.ResolveFallback(ctx, target, "netease", ""); ok {
 			return fb, matched.ID, nil
 		}
 	}
@@ -542,7 +544,7 @@ func (a *nativeApp) tryPlayCached(id string, provider source.AudioSource, rawID 
 		if a.assign(id, srcKey, true, true) {
 			a.ensureLyrics(id, provider, rawID)
 			if !st.trial {
-				a.cacheRemoteTrack(id, st.url, st.ext, st.headers)
+				a.scheduleCacheRemoteTrack(id, st.url, st.ext, st.headers)
 			} else {
 				a.notice = "当前为 VIP 试听片段"
 			}
@@ -583,7 +585,7 @@ func (a *nativeApp) finishRemotePlay(id string, provider source.AudioSource, raw
 	}
 	a.ensureLyrics(id, provider, rawID)
 	if !st.Trial {
-		a.cacheRemoteTrack(id, st.URL, st.Ext, st.Headers)
+		a.scheduleCacheRemoteTrack(id, st.URL, st.Ext, st.Headers)
 	} else {
 		a.notice = "当前为 VIP 试听片段"
 	}
@@ -671,6 +673,9 @@ func (a *nativeApp) prefetchTrack(id string) {
 				headers: st.Headers,
 				trial:   st.Trial,
 				expires: time.Now().Add(ttl),
+			}
+			if !st.Trial {
+				a.cacheRemoteTrack(id, st.URL, st.Ext, st.Headers)
 			}
 		})
 	}()
