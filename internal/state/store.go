@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 )
 
-const MaxPrefs = 32 << 10
+const MaxPrefs = 512 << 10
 
 type Local struct {
 	Prefs json.RawMessage `json:"preferences,omitempty"`

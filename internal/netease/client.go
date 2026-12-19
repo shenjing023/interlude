@@ -104,6 +104,7 @@ type PlaylistDetail struct {
 	CoverURL   string
 	TrackCount int
 	Truncated  bool
+	TrackIDs   []int64
 	Tracks     []Track
 }
 
@@ -671,12 +672,19 @@ func (c *Client) PlaylistTracks(ctx context.Context, sess Session, playlistID st
 	if len(initial) > maxPlaylistTracks {
 		initial = initial[:maxPlaylistTracks]
 	}
-	total := max(res.Playlist.TrackCount, len(res.Playlist.TrackIDs), len(initial))
+	allIDs := make([]int64, 0, len(res.Playlist.TrackIDs))
+	for _, item := range res.Playlist.TrackIDs {
+		if item.ID > 0 {
+			allIDs = append(allIDs, item.ID)
+		}
+	}
+	total := max(res.Playlist.TrackCount, len(allIDs), len(initial))
 	detail := PlaylistDetail{
 		ID:         strconv.FormatInt(res.Playlist.ID, 10),
 		Name:       strings.TrimSpace(res.Playlist.Name),
 		CoverURL:   normalizeCoverURL(res.Playlist.CoverImgURL),
 		TrackCount: total,
+		TrackIDs:   allIDs,
 		Tracks:     initial,
 	}
 

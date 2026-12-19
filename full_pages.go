@@ -186,6 +186,11 @@ func (a *nativeApp) refresh() {
 		if m, ok := a.collection(a.playlist); ok {
 			s.Playlist = m.Name
 			s.Tracks = a.tracks(m.Songs)
+			s.LoadedCount = len(m.Songs)
+			s.TotalCount = max(m.TrackCount, len(m.TrackIDs), len(m.Songs))
+			s.HasMore = len(m.TrackIDs) > len(m.Songs)
+			s.LoadMoreErr = m.PageErr
+			s.LoadMoreBusy = a.account != nil && a.account.IsRequestBusy("netease-playlist-more", strings.TrimPrefix(m.ID, "r:"))
 			if m.SpecialType == 5 && len(m.Songs) > 0 {
 				if a.isHeartbeatQueue() {
 					s.Rows = []nativeRow{rowFor(m.ID, "退出心动模式", "恢复常规歌单播放队列", "heartbeat-exit")}
@@ -403,6 +408,14 @@ func (a *nativeApp) action(kind, id string) {
 	case "list-reload":
 		if strings.HasPrefix(a.playlist, "r:") {
 			a.fetchAccount("netease-playlist", a.playlist[2:])
+		}
+	case "list-more":
+		target := id
+		if target == "" {
+			target = a.playlist
+		}
+		if strings.HasPrefix(target, "r:") {
+			a.fetchNeteasePlaylistMore(target[2:])
 		}
 	case "load-lyrics":
 		if a.current != "" {

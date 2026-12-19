@@ -527,15 +527,122 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 				if detail.CoverURL != "" {
 					m.Cover = detail.CoverURL
 				}
+				m.TrackCount = detail.TrackCount
+				m.TrackIDs = detail.TrackIDs
+				m.PageErr = ""
 				if detail.Truncated {
 					if !loggedIn {
 						m.Note = "未登录仅展示部分曲目，登录网易云可查看完整歌单"
 					} else {
-						m.Note = fmt.Sprintf("共 %d 首 · 已加载前 %d 首", detail.TrackCount, len(ids))
+						m.Note = fmt.Sprintf("共 %d 首 · 已加载 %d 首", detail.TrackCount, len(ids))
 					}
 				}
 				m.Songs = ids
 				a.remoteMix[m.ID] = m
+			}
+			a.refresh()
+		})
+	}()
+}
+
+const playlistMoreBatchSize = 200
+
+func (a *nativeApp) fetchNeteasePlaylistMore(arg string) {
+	arg = strings.TrimPrefix(strings.TrimSpace(arg), "r:")
+	if arg == "" || a.ncm == nil {
+		return
+	}
+	m, ok := a.remoteMix["r:"+arg]
+	if !ok || len(m.TrackIDs) == 0 {
+		return
+	}
+	have := make(map[string]struct{}, len(m.Songs))
+	for _, id := range m.Songs {
+		have[id] = struct{}{}
+	}
+	nextIDs := make([]int64, 0, playlistMoreBatchSize)
+	for _, rawID := range m.TrackIDs {
+		if rawID <= 0 {
+			continue
+		}
+		fullID := "r:netease:" + strconv.FormatInt(rawID, 10)
+		if _, exists := have[fullID]; exists {
+			continue
+		}
+		nextIDs = append(nextIDs, rawID)
+		if len(nextIDs) >= playlistMoreBatchSize {
+			break
+		}
+	}
+	if len(nextIDs) == 0 {
+		return
+	}
+	reqKey, snap, started := a.account.BeginRequest("netease-playlist-more", arg)
+	if !started {
+		return
+	}
+	sess := a.currentSession()
+	m.PageErr = ""
+	a.remoteMix[m.ID] = m
+	a.refresh()
+
+	go func() {
+		extra, err := a.ncm.SongDetails(snap.Ctx, sess, nextIDs)
+		a.cx.Post(func() {
+			if !a.account.Matches(snap) {
+				return
+			}
+			a.account.EndRequest(snap, reqKey)
+			cur, exists := a.remoteMix["r:"+arg]
+			if !exists {
+				a.refresh()
+				return
+			}
+			if err != nil {
+				cur.PageErr = friendlyError(err, "加载更多曲目失败，请点按重试")
+				a.remoteMix[cur.ID] = cur
+				a.refresh()
+				return
+			}
+			byID := make(map[string]netease.Track, len(extra))
+			for _, t := range extra {
+				if t.ID != "" {
+					byID[t.ID] = t
+				}
+			}
+			seen := make(map[string]struct{}, len(cur.Songs))
+			for _, id := range cur.Songs {
+				seen[id] = struct{}{}
+			}
+			added := 0
+			for _, rawID := range nextIDs {
+				key := strconv.FormatInt(rawID, 10)
+				t, ok := byID[key]
+				if !ok {
+					continue
+				}
+				v := a.addDirectNetEaseTrack(t)
+				if _, dup := seen[v.ID]; dup {
+					continue
+				}
+				seen[v.ID] = struct{}{}
+				cur.Songs = append(cur.Songs, v.ID)
+				added++
+			}
+			if added == 0 {
+				// Trim unresolvable tail IDs so the user is not stuck in an endless load-more loop.
+				cur.TrackIDs = nil
+			}
+			cur.PageErr = ""
+			total := max(cur.TrackCount, len(cur.TrackIDs), len(cur.Songs))
+			if len(cur.TrackIDs) > len(cur.Songs) {
+				cur.Note = fmt.Sprintf("共 %d 首 · 已加载 %d 首", total, len(cur.Songs))
+			} else if total > 0 {
+				cur.Note = fmt.Sprintf("共 %d 首", len(cur.Songs))
+			}
+			a.remoteMix[cur.ID] = cur
+			if a.playCtxTitle == cur.Name && len(a.playCtxIDs) > 0 {
+				a.playCtxIDs = append([]string(nil), cur.Songs...)
 			}
 			a.refresh()
 		})

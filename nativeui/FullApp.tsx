@@ -133,8 +133,34 @@ function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) 
           ))}
         </View>
       )}
+      {route() === "list" && records().length > 0 && s().hasMore && <ListPagination s={s()} count={records().length} accent={p.accent} />}
       {s().busy && !searchPage() && s().sheet !== "login" && !records().length && !listEntries().length && (
         <Note text="正在读取歌单…" />
+      )}
+    </View>
+  );
+}
+
+function ListPagination(p: { s: nativeScreen; count: number; accent: string }) {
+  return (
+    <View testID="list-pagination" style={{ gap: 6, paddingTop: 2 }}>
+      <View style={{ ...row, justifyContent: "space-between", gap: 10 }}>
+        <Text style={{ fontSize: 12.5, color: ash, flex: 1 }}>
+          {`已加载 ${p.s.loadedCount || p.count} / ${p.s.totalCount || p.count} 首`}
+        </Text>
+        <Btn
+          id="list-load-more"
+          label={p.s.loadMoreBusy ? "正在加载…" : p.s.loadMoreErr ? "重试加载" : "加载更多"}
+          shade={p.accent}
+          run={() => {
+            if (!p.s.loadMoreBusy) action("list-more", p.s.listID || "");
+          }}
+        />
+      </View>
+      {!!p.s.loadMoreErr && (
+        <Text role="alert" style={{ fontSize: 12, color: "#F2B8AD" }}>
+          {p.s.loadMoreErr}
+        </Text>
       )}
     </View>
   );
@@ -269,6 +295,9 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
             <Row data={d} index={i} accent={col()} />
           ))}
         </View>
+      )}
+      {r() === "list" && records().length > 0 && s().hasMore && (
+        <ListPagination s={s()} count={records().length} accent={col()} />
       )}
     </View>
   );

@@ -52,6 +52,9 @@ type nativeRow struct {
 type nativeCollection struct {
 	ID, Name, Note, Cover, Badge string
 	SpecialType                  int
+	TrackCount                   int
+	TrackIDs                     []int64
+	PageErr                      string
 	Songs                        []string
 }
 type nativeScreen struct {
@@ -59,6 +62,9 @@ type nativeScreen struct {
 	QueueTitle                                                                         string
 	Sheet                                                                              string
 	CanUndo, QueueOpen, QueueEditable, HeartbeatActive, HeartbeatBusy                  bool
+	HasMore, LoadMoreBusy                                                              bool
+	LoadMoreErr                                                                        string
+	LoadedCount, TotalCount                                                            int
 	Prompt, QueueSize, CacheCount                                                      int
 	Route, Theme, Problem, Query, Filter, Notice, Selected, Playlist, Auth, Handle, QR string
 	CanBack, Busy, Random, LeftHand                                                    bool
@@ -597,6 +603,11 @@ func (a *nativeApp) pruneRemoteCaches() {
 	}
 	for _, ids := range a.remotePages {
 		for _, id := range ids {
+			keep[id] = struct{}{}
+		}
+	}
+	if m, ok := a.remoteMix[a.playlist]; ok {
+		for _, id := range m.Songs {
 			keep[id] = struct{}{}
 		}
 	}

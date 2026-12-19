@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -178,4 +179,83 @@ func TestP2AccountPagesDoNotBlockEachOther(t *testing.T) {
 		}
 		m.account.EndRequest(snapMy, kMy)
 	})
+}
+
+func TestPlaylistPaginationOver200Tracks(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+
+	const listID = "r:netease-pl-likes"
+	allIDs := make([]int64, 250)
+	firstPage := make([]string, 0, 200)
+	for i := 0; i < 250; i++ {
+		allIDs[i] = int64(500000 + i)
+	}
+
+	runState(app, m, func() {
+		for i := 0; i < 200; i++ {
+			tid := fmt.Sprintf("r:netease:%d", allIDs[i])
+			m.remoteTrack[tid] = nativeTrack{
+				ID:       tid,
+				Title:    fmt.Sprintf("红心曲目 %03d", i+1),
+				Artist:   "测试歌手",
+				Source:   "netease",
+				Playable: true,
+			}
+			firstPage = append(firstPage, tid)
+		}
+		m.remoteMix[listID] = nativeCollection{
+			ID:          listID,
+			Name:        "我喜欢的音乐",
+			SpecialType: 5,
+			TrackCount:  250,
+			TrackIDs:    allIDs,
+			Songs:       firstPage,
+		}
+		m.playlist = listID
+		m.navTo("list")
+	})
+
+	sc := m.screen.Get()
+	if !sc.HasMore || sc.LoadedCount != 200 || sc.TotalCount != 250 {
+		t.Fatalf("expected pagination state HasMore=true Loaded=200 Total=250, got HasMore=%v Loaded=%d Total=%d", sc.HasMore, sc.LoadedCount, sc.TotalCount)
+	}
+	app.Find("id:list-pagination")
+	app.Find("id:list-load-more")
+
+	// Error state propagates to LoadMoreErr while keeping pagination retryable.
+	runState(app, m, func() {
+		col := m.remoteMix[listID]
+		col.PageErr = "加载更多失败：网络超时"
+		m.remoteMix[listID] = col
+		m.refresh()
+	})
+	if got := m.screen.Get().LoadMoreErr; got != "加载更多失败：网络超时" {
+		t.Fatalf("expected LoadMoreErr to propagate, got %q", got)
+	}
+
+	// Loading remaining 50 tracks completes pagination and hides footer.
+	runState(app, m, func() {
+		col := m.remoteMix[listID]
+		for i := 200; i < 250; i++ {
+			tid := fmt.Sprintf("r:netease:%d", allIDs[i])
+			m.remoteTrack[tid] = nativeTrack{
+				ID:       tid,
+				Title:    fmt.Sprintf("红心曲目 %03d", i+1),
+				Artist:   "测试歌手",
+				Source:   "netease",
+				Playable: true,
+			}
+			col.Songs = append(col.Songs, tid)
+		}
+		col.PageErr = ""
+		m.remoteMix[listID] = col
+		m.refresh()
+	})
+	sc = m.screen.Get()
+	if sc.HasMore || sc.LoadedCount != 250 || sc.TotalCount != 250 {
+		t.Fatalf("expected completed pagination HasMore=false Loaded=250 Total=250, got HasMore=%v Loaded=%d Total=%d", sc.HasMore, sc.LoadedCount, sc.TotalCount)
+	}
+	if len(app.Query("id:list-pagination")) != 0 {
+		t.Fatal("expected list-pagination footer to hide once all tracks are loaded")
+	}
 }
