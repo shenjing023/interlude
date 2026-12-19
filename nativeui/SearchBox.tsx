@@ -61,10 +61,7 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
      <View style={{paddingBottom:4}}>
       <Text testID="page-title" role="header" style={{color:"#F2F0E8",fontSize:30,fontWeight:"600",letterSpacing:.4}}>搜索</Text>
      </View>
-     {!!screen().problem&&<Note text={screen().problem} kind="error"/>}
-     {!!screen().notice&&<Note text={screen().notice}/>}
-     {screen().busy&&<Note text="正在加载其余音源…" />}
-     <Caption label="音频" end={entries().length+" 首"}/>
+     <Caption label="音频" end={screen().busy?entries().length+" 首 · 加载其余音源…":entries().length+" 首"}/>
     </View>}
    >
     {(t,i)=><Track data={t()} index={i()} current={t().id===screen().current} accent={p.accent}/>}
@@ -76,7 +73,6 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
     </View>
 
     {(!same()||screen().route==="search")&&<View style={{gap:12,paddingTop:8}}>
-     {!!screen().problem&&!text().trim()&&<Note kind="error" text={screen().problem}/>}
 
      {history().length>0&&<View style={{gap:8}}>
       <View style={{...row,paddingTop:6}}>
@@ -95,8 +91,6 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
     </View>}
 
     {same()&&screen().route!=="search"&&<View style={{gap:10}}>
-      {!!screen().problem&&<Note text={screen().problem} kind="error"/>}
-      {!!screen().notice&&<Note text={screen().notice}/>}
       {screen().busy&&<Note text="正在查找音频…" />}
       {!!screen().problem&&!screen().busy&&<View style={{...row,justifyContent:"flex-start",flexWrap:"wrap",gap:8}}>
         {activeFilter()==="netease"&&screen().auth!=="connected"&&<Btn id="connect-search" label="登录网易云" run={()=>nav("login")}/>}

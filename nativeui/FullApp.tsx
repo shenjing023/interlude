@@ -86,21 +86,23 @@ function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) 
   const otherEntries = () => (gridPage() ? entries().filter((d) => d.action !== "list") : entries());
   const empty = () => emptyCopy[route()];
   const vacant = () => !!empty() && !records().length && !s().busy && !s().problem && entries().length === 0;
-  const canRetryPage = () => !!s().problem && !s().sheet && !s().busy && ["recommend", "cloud", "daily", "list"].includes(route());
+  const canRetryEmptyPage = () =>
+    !!s().problem && !s().sheet && !s().busy && !records().length && !listEntries().length && ["recommend", "cloud", "daily", "list"].includes(route());
 
   return (
     <View style={{ paddingHorizontal: 20, paddingBottom: 24, gap: 12 }}>
-      {!!s().problem && !s().sheet && <Note text={s().problem} kind="error" />}
-      {canRetryPage() && (
-        <Btn
-          id="retry-page"
-          label="重新加载"
-          strong={true}
-          shade={p.accent}
-          run={() => action(route() === "list" ? "list-reload" : "account-reload", route())}
-        />
+      {canRetryEmptyPage() && (
+        <View style={{ gap: 10, paddingVertical: 10 }}>
+          <Text style={{ fontSize: 15, color: ash, lineHeight: 22 }}>{s().problem}</Text>
+          <Btn
+            id="retry-page"
+            label="重新加载"
+            strong={true}
+            shade={p.accent}
+            run={() => action(route() === "list" ? "list-reload" : "account-reload", route())}
+          />
+        </View>
       )}
-      {!!s().notice && !s().sheet && <Note text={s().notice} />}
       {route() === "home" && <Home s={s()} accent={p.accent} />}
       {route() === "settings" && <Settings s={s()} accent={p.accent} onClearCache={p.onClearCache} />}
       {vacant() && (
@@ -138,41 +140,69 @@ function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) 
   );
 }
 
-function Feedback(p: { s: nativeScreen; floating?: boolean }) {
+function FloatingToast(p: { s: nativeScreen; isPlayer?: boolean }) {
   const accent = () => tint(p.s.theme || "sun");
   const insets = safeAreaInsets();
   const enter = createAnimatedValue(reduceMotion() ? 1 : 0);
   const enterRun = springTo(enter, 1, SPRINGS.card);
   cleanup(() => enterRun?.stop());
-  const slideY = enter.interpolate({ inputRange: [0, 1], outputRange: [p.floating ? -12 : 12, 0], extrapolate: "clamp" });
+  const slideY = enter.interpolate({ inputRange: [0, 1], outputRange: [-14, 0], extrapolate: "clamp" });
   const scale = enter.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1], extrapolate: "clamp" });
+
+  const hasFeedback = () => !!p.s.feedback;
+  const hasProblem = () => !hasFeedback() && !p.isPlayer && !p.s.sheet && !!p.s.problem;
+  const hasNotice = () => !hasFeedback() && !hasProblem() && !p.s.sheet && !!p.s.notice;
+  const isError = () => hasProblem();
+  const text = () => (hasFeedback() ? p.s.feedback : hasProblem() ? p.s.problem : p.s.notice);
+  const route = () => p.s.route || "home";
+  const canRetry = () => hasProblem() && !p.s.busy && ["recommend", "cloud", "daily", "list"].includes(route());
+
   return (
     <View
       testID="feedback"
       accessibilityLiveRegion="polite"
       style={{
         ...row,
+        position: "absolute",
+        left: 20,
+        right: 20,
+        top: Math.max(44, insets().top + 10),
         gap: 8,
         borderRadius: 18,
         paddingLeft: 16,
-        paddingRight: 8,
-        backgroundColor: "rgba(22,28,35,0.95)",
-        borderColor: colors.edgeStrong,
+        paddingRight: hasNotice() ? 16 : 8,
+        paddingVertical: 10,
+        backgroundColor: isError() ? "rgba(44,24,22,0.96)" : "rgba(22,28,35,0.96)",
+        borderColor: isError() ? "#63352F" : colors.edgeStrong,
         borderWidth: 1,
-        minHeight: 50,
+        minHeight: 46,
         opacity: enter,
         transform: [{ translateY: slideY }, { scale }],
-        ...(p.floating
-          ? { position: "absolute" as const, left: 22, right: 22, top: Math.max(44, insets().top + 10) }
-          : { marginHorizontal: 16, marginBottom: 8 }),
       }}
     >
-      <Text style={{ color: paper, fontSize: 13.5, flex: 1, numberOfLines: 2 }}>{p.s.feedback}</Text>
-      {p.s.canUndo ? (
-        <Btn id="undo" label="撤销" flat={true} shade={accent()} run={() => action("undo", "")} />
-      ) : (
-        <Btn id="dismiss-feedback" label="知道了" flat={true} shade={accent()} run={() => action("dismiss", "")} />
-      )}
+      <Text
+        role={isError() ? "alert" : undefined}
+        style={{ color: isError() ? "#F6DDD6" : paper, fontSize: 13.5, lineHeight: 19, flex: 1, numberOfLines: 2 }}
+      >
+        {text()}
+      </Text>
+      {hasFeedback() ? (
+        p.s.canUndo ? (
+          <Btn id="undo" label="撤销" flat={true} shade={accent()} run={() => action("undo", "")} />
+        ) : (
+          <Btn id="dismiss-feedback" label="知道了" flat={true} shade={accent()} run={() => action("dismiss", "")} />
+        )
+      ) : canRetry() ? (
+        <Btn
+          id="retry-toast"
+          label="重试"
+          flat={true}
+          shade="#F2B8AD"
+          run={() => action(route() === "list" ? "list-reload" : "account-reload", route())}
+        />
+      ) : hasProblem() ? (
+        <Btn id="dismiss-feedback" label="知道了" flat={true} shade="#F2B8AD" run={() => action("dismiss", "")} />
+      ) : null}
     </View>
   );
 }
@@ -233,17 +263,6 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
       >
         {s().playlist || meta()[0]}
       </Text>
-      {!!s().problem && !s().sheet && <Note text={s().problem} kind="error" />}
-      {!!s().problem && !s().sheet && !s().busy && ["recommend", "cloud", "daily", "list"].includes(r()) && (
-        <Btn
-          id="retry-page"
-          label="重新加载"
-          strong={true}
-          shade={col()}
-          run={() => action(r() === "list" ? "list-reload" : "account-reload", r())}
-        />
-      )}
-      {!!s().notice && !s().sheet && <Note text={s().notice} />}
       {otherEntries().length > 0 && (
         <View>
           {otherEntries().map((d, i) => (
@@ -518,7 +537,6 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; from
         {searchPage() ? <SearchPane /> : <PageScroll offsets={p.offsets} onClearCache={p.onClearCache} />}
       </View>
 
-      {!!s().feedback && !s().sheet && <Feedback s={s()} />}
       {kb() <= 0 && <MiniPlayer s={s()} accent={col()} />}
       {kb() <= 0 && (
         <View
@@ -680,7 +698,9 @@ function App() {
             open={activeSheet() === sheetMounted()}
           />
         )}
-        {(isPlayer() || !!activeSheet()) && !!screen().feedback && <Feedback s={screen()} floating={true} />}
+        {(!!screen().feedback || (!activeSheet() && (!!screen().notice || (!isPlayer() && !!screen().problem)))) && (
+          <FloatingToast s={screen()} isPlayer={isPlayer()} />
+        )}
         {confirmMounted() === "cache" && (
           <ConfirmDialog
             idPrefix="cache"
