@@ -106,6 +106,86 @@ func TestDownloadAndCacheHit(t *testing.T) {
 	}
 }
 
+func TestClearInvalidatesInFlightDownloadAndWrite(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Open(dir, 1024)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			pr, pw := io.Pipe()
+			go func() {
+				defer pw.Close()
+				_, _ = pw.Write([]byte("part1"))
+				close(started)
+				<-release
+				_, _ = pw.Write([]byte("part2"))
+			}()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       pr,
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, dlErr := c.Download(context.Background(), client, "r:netease:777", "https://example.invalid/777.mp3", "mp3", "")
+		done <- dlErr
+	}()
+
+	<-started
+	if err := c.Clear(); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+	close(release)
+
+	if err := <-done; err == nil {
+		t.Fatal("expected in-flight download to fail after Clear")
+	}
+	if c.Has("r:netease:777") {
+		t.Fatal("cache must not grow back after in-flight download finishes post-Clear")
+	}
+	if count, total := c.Stats(); count != 0 || total != 0 {
+		t.Fatalf("expected empty cache and no leftover temp files, got count=%d total=%d", count, total)
+	}
+}
+
+func TestPutEnforcesLimitDuringCopyAndStatsCountsTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Open(dir, 64)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	big := bytes.NewReader(bytes.Repeat([]byte("x"), 4096))
+	if _, err := c.Put("r:netease:big", "mp3", big, ""); err == nil {
+		t.Fatal("expected oversized Put to fail")
+	}
+	if read := 4096 - big.Len(); read > 128 {
+		t.Fatalf("Put should stop reading near maxBytes+1, read %d bytes", read)
+	}
+
+	tmpPath := dir + string(os.PathSeparator) + "orphan.123.tmp"
+	if err := os.WriteFile(tmpPath, bytes.Repeat([]byte("z"), 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, total := c.Stats(); total != 32 {
+		t.Fatalf("expected Stats to include 32-byte temp file, got %d", total)
+	}
+	if err := c.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if _, total := c.Stats(); total != 0 {
+		t.Fatalf("expected Clear to remove temp files, got total=%d", total)
+	}
+}
+
 func BenchmarkCacheHas(b *testing.B) {
 	c, err := Open(b.TempDir(), DefaultMaxBytes)
 	if err != nil {

@@ -21,7 +21,7 @@ func (a *nativeApp) shortcuts() {
 
 func (a *nativeApp) toggle() {
 	if a.loadingPlay {
-		a.playEpoch++
+		a.playArb.Invalidate()
 		a.loadingPlay = false
 		a.notice = ""
 		a.p.set(false)

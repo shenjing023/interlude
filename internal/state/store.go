@@ -15,30 +15,40 @@ type Local struct {
 	Prefs json.RawMessage `json:"preferences,omitempty"`
 }
 
+var ErrInvalidPrefs = errors.New("invalid preferences payload")
+
 func Read(file string) (Local, error) {
+	s, _, err := ReadFile(file)
+	return s, err
+}
+
+// ReadFile loads app-local state and distinguishes first-install absence
+// (existed=false, err=nil) from read/parse failures on an existing file
+// (existed=true, err!=nil).
+func ReadFile(file string) (Local, bool, error) {
 	var s Local
 	f, err := os.Open(file)
 	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
+		return s, false, nil
 	}
 	if err != nil {
-		return s, err
+		return s, true, err
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, MaxPrefs*2+1))
 	if err != nil {
-		return Local{}, err
+		return Local{}, true, err
 	}
 	if len(data) > MaxPrefs*2 {
-		return Local{}, errors.New("preferences file too large")
+		return Local{}, true, errors.New("preferences file too large")
 	}
 	if err = json.Unmarshal(data, &s); err != nil {
-		return Local{}, err
+		return Local{}, true, err
 	}
 	if len(s.Prefs) != 0 && !ValidPrefs(s.Prefs) {
-		s.Prefs = nil
+		return Local{}, true, ErrInvalidPrefs
 	}
-	return s, nil
+	return s, true, nil
 }
 
 func ValidPrefs(raw json.RawMessage) bool {

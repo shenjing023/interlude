@@ -41,15 +41,21 @@ var downloadClient = &http.Client{
 	},
 }
 
+// ErrCleared is returned when a write or download is invalidated by Clear.
+var ErrCleared = errors.New("音频缓存已清空")
+
 // Cache stores downloaded online audio files on disk with LRU eviction.
 type Cache struct {
-	mu        sync.RWMutex
-	dir       string
-	maxBytes  int64
-	entries   map[string]Entry
-	inFlight  map[string]bool
-	lastTick  int64
-	lastFlush time.Time
+	mu          sync.RWMutex
+	dir         string
+	maxBytes    int64
+	entries     map[string]Entry
+	inFlight    map[string]bool
+	generation  uint64
+	clearCtx    context.Context
+	clearCancel context.CancelFunc
+	lastTick    int64
+	lastFlush   time.Time
 }
 
 // Open initializes a disk audio cache in dir with the given byte limit.
@@ -58,11 +64,15 @@ func Open(dir string, maxBytes int64) (*Cache, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
 	}
+	clearCtx, clearCancel := context.WithCancel(context.Background())
 	c := &Cache{
-		dir:      strings.TrimSpace(dir),
-		maxBytes: maxBytes,
-		entries:  map[string]Entry{},
-		inFlight: map[string]bool{},
+		dir:         strings.TrimSpace(dir),
+		maxBytes:    maxBytes,
+		entries:     map[string]Entry{},
+		inFlight:    map[string]bool{},
+		generation:  1,
+		clearCtx:    clearCtx,
+		clearCancel: clearCancel,
 	}
 	if c.dir == "" {
 		return c, nil
@@ -134,6 +144,16 @@ func (c *Cache) Put(key, ext string, r io.Reader, keepKey string) (string, error
 	if c == nil || c.dir == "" || key == "" {
 		return "", nil
 	}
+	c.mu.RLock()
+	gen := c.generation
+	c.mu.RUnlock()
+	return c.putWithGen(key, ext, r, keepKey, gen)
+}
+
+func (c *Cache) putWithGen(key, ext string, r io.Reader, keepKey string, gen uint64) (string, error) {
+	if c == nil || c.dir == "" || key == "" {
+		return "", nil
+	}
 	cleanExt := normalizeExt(ext)
 	tmpName := fmt.Sprintf("%s.%d.tmp", sanitizeKey(key), time.Now().UnixNano())
 	tmpPath := filepath.Join(c.dir, tmpName)
@@ -141,7 +161,8 @@ func (c *Cache) Put(key, ext string, r io.Reader, keepKey string) (string, error
 	if err != nil {
 		return "", err
 	}
-	n, copyErr := io.Copy(f, r)
+	// Enforce the byte cap while copying so oversized streams cannot exhaust disk space.
+	n, copyErr := io.Copy(f, io.LimitReader(r, c.maxBytes+1))
 	closeErr := f.Close()
 	if copyErr != nil {
 		_ = os.Remove(tmpPath)
@@ -162,6 +183,11 @@ func (c *Cache) Put(key, ext string, r io.Reader, keepKey string) (string, error
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	if c.generation != gen {
+		_ = os.Remove(tmpPath)
+		return "", ErrCleared
+	}
 
 	finalName := sanitizeKey(key) + cleanExt
 	finalPath := filepath.Join(c.dir, finalName)
@@ -199,12 +225,17 @@ func (c *Cache) DownloadWithHeaders(ctx context.Context, client *http.Client, ke
 	if p, ok := c.Path(key); ok {
 		return p, nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c.mu.Lock()
 	if c.inFlight[key] {
 		c.mu.Unlock()
 		return "", nil
 	}
 	c.inFlight[key] = true
+	gen := c.generation
+	clearCtx := c.clearCtx
 	c.mu.Unlock()
 
 	defer func() {
@@ -213,10 +244,15 @@ func (c *Cache) DownloadWithHeaders(ctx context.Context, client *http.Client, ke
 		c.mu.Unlock()
 	}()
 
+	dlCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopClearWatch := context.AfterFunc(clearCtx, cancel)
+	defer stopClearWatch()
+
 	if client == nil {
 		client = downloadClient
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -228,25 +264,40 @@ func (c *Cache) DownloadWithHeaders(ctx context.Context, client *http.Client, ke
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if clearCtx.Err() != nil {
+			return "", ErrCleared
+		}
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("下载音频失败（HTTP %d）", resp.StatusCode)
 	}
-	return c.Put(key, ext, resp.Body, keepKey)
+	return c.putWithGen(key, ext, resp.Body, keepKey, gen)
 }
 
-// Stats returns the number of cached tracks and their total size in bytes.
+// Stats returns the number of cached tracks and total disk usage in bytes
+// (including any in-progress temporary files in the cache directory).
 func (c *Cache) Stats() (count int, totalBytes int64) {
 	if c == nil || c.dir == "" {
 		return 0, 0
 	}
 	c.mu.RLock()
-	defer c.mu.RUnlock()
 	for _, e := range c.entries {
 		count++
 		totalBytes += e.Size
+	}
+	dir := c.dir
+	c.mu.RUnlock()
+
+	if items, err := os.ReadDir(dir); err == nil {
+		for _, item := range items {
+			if !item.IsDir() && strings.HasSuffix(item.Name(), ".tmp") && item.Name() != "index.json.tmp" {
+				if info, err := item.Info(); err == nil {
+					totalBytes += info.Size()
+				}
+			}
+		}
 	}
 	return count, totalBytes
 }
@@ -269,19 +320,26 @@ func (c *Cache) Delete(key string) error {
 	return c.saveIndexLocked()
 }
 
-// Clear removes all cached audio files and resets the LRU index.
+// Clear removes all cached audio files, cancels/invalidates in-flight writes,
+// cleans temporary files, and resets the LRU index.
 func (c *Cache) Clear() error {
 	if c == nil || c.dir == "" {
 		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.generation++
+	if c.clearCancel != nil {
+		c.clearCancel()
+	}
+	c.clearCtx, c.clearCancel = context.WithCancel(context.Background())
 	for _, e := range c.entries {
 		if e.File != "" {
 			_ = os.Remove(filepath.Join(c.dir, e.File))
 		}
 	}
 	c.entries = map[string]Entry{}
+	c.cleanupTempFiles()
 	return c.saveIndexLocked()
 }
 

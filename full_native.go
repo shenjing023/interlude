@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/nsgo-tsx/pkg/compiler"
@@ -21,7 +22,6 @@ import (
 	"github.com/shenjing023/interlude/internal/state"
 	"github.com/shenjing023/interlude/internal/youtube"
 )
-
 
 var (
 	fullUI  = compiler.App(uiSource, "nativeui/FullApp.tsx")
@@ -82,6 +82,8 @@ type nativePlayback struct {
 	Lyrics             []nativeLyric
 	Problem            string
 }
+type accountSessionSnapshot = state.SessionSnapshot
+
 type nativePrefs struct {
 	PlayMode      string
 	LeftHand      bool
@@ -91,72 +93,76 @@ type nativePrefs struct {
 	Fallbacks     map[string]string `json:"fallbacks,omitempty"`
 }
 type nativeApp struct {
-	cx                                   *core.Scope
-	p                                    *controller
-	screen                               *core.Signal[*nativeScreen]
-	player                               *core.Signal[*nativePlayback]
-	path, sessionPath, route, theme      string
-	nav                                  []nativeLocation
-	message                              *feedback
-	pending                              *pendingFavorite
-	prompt                               int
-	prefs                                nativePrefs
-	cache                                *audiocache.Cache
-	selected, playlist, current, query   string
-	playCtxTitle                         string
-	playCtxIDs                           []string
-	filter                               string
-	problem, notice, handle              string
-	sheet                                string
-	playErr, retriedTrackID              string
-	loadingPlay, wasPlaying              bool
-	resumeTrackID                        string
-	resumePos                            time.Duration
-	lastSessionSave                      time.Time
-	lastSavedTrack                       string
-	lastSavedPosSec                      float64
-	searchEpoch, accountEpoch, playEpoch uint64
-	heartEpoch                           uint64
-	heartBusy                            bool
-	heartPlaylistID                      string
-	heartPrevTitle                       string
-	heartPrevIDs                         []string
-	fallbackEpoch                        uint64
-	fallbackFor                          string
-	fallbackBusy                         bool
-	fallbackRows                         []nativeRow
-	searchRows                           []nativeTrack
-	searchPending                        int
-	searchErrs                           []string
-	searchBusy                           bool
-	likedSet                             map[string]struct{}
-	likedPtr                             *string
-	likedLen                             int
-	savedMap                             map[string]nativeTrack
-	savedPtr                             *nativeTrack
-	savedLen                             int
-	searchCache                          map[string]cachedSearchResult
-	accountCache                         map[string]time.Time
-	prefetchInFlight                     map[string]bool
-	prefetchTimer                        *time.Timer
-	remoteTrack                          map[string]nativeTrack
-	remoteMix                            map[string]nativeCollection
-	remotePages                          map[string][]string
-	remoteURL                            map[string]cachedNeteaseStream
-	remoteLyrics                         map[string][]nativeLyric
-	lyricsLoading                        map[string]bool
-	sources                              *source.Registry
-	ncm                                  *netease.Client
-	bili                                 *bilibili.Client
-	yt                                   *youtube.Client
-	ncmSession                           netease.Session
-	ncmPath                              string
-	secretStore                          core.Secrets
-	ctx                                  context.Context
-	cancel                               context.CancelFunc
-	authStatus, authKey, authURL, qr     string
-	authExpires                          time.Time
-	authBusy, pollBusy                   bool
+	cx                                 *core.Scope
+	p                                  *controller
+	screen                             *core.Signal[*nativeScreen]
+	player                             *core.Signal[*nativePlayback]
+	path, sessionPath, route, theme    string
+	nav                                []nativeLocation
+	message                            *feedback
+	pending                            *pendingFavorite
+	prompt                             int
+	prefs                              nativePrefs
+	cache                              *audiocache.Cache
+	selected, playlist, current, query string
+	playCtxTitle                       string
+	playCtxIDs                         []string
+	filter                             string
+	problem, notice, handle            string
+	sheet                              string
+	playErr, retriedTrackID            string
+	loadingPlay, wasPlaying            bool
+	resumeTrackID                      string
+	resumePos                          time.Duration
+	lastSessionSave                    time.Time
+	lastSavedTrack                     string
+	lastSavedPosSec                    float64
+	searchEpoch, accountEpoch          uint64
+	playArb                            state.PlayArbiter
+	account                            *state.AccountScope
+	prefsProtected                     bool
+	heartEpoch                         uint64
+	heartBusy                          bool
+	heartPlaylistID                    string
+	heartPrevTitle                     string
+	heartPrevIDs                       []string
+	fallbackEpoch                      uint64
+	fallbackFor                        string
+	fallbackBusy                       bool
+	fallbackRows                       []nativeRow
+	searchRows                         []nativeTrack
+	searchPending                      int
+	searchErrs                         []string
+	searchBusy                         bool
+	likedSet                           map[string]struct{}
+	likedPtr                           *string
+	likedLen                           int
+	savedMap                           map[string]nativeTrack
+	savedPtr                           *nativeTrack
+	savedLen                           int
+	searchCache                        map[string]cachedSearchResult
+	accountCache                       map[string]time.Time
+	prefetchInFlight                   map[string]bool
+	prefetchTimer                      *time.Timer
+	remoteTrack                        map[string]nativeTrack
+	remoteMix                          map[string]nativeCollection
+	remotePages                        map[string][]string
+	remoteURL                          map[string]cachedNeteaseStream
+	remoteLyrics                       map[string][]nativeLyric
+	lyricsLoading                      map[string]bool
+	sources                            *source.Registry
+	ncm                                *netease.Client
+	bili                               *bilibili.Client
+	yt                                 *youtube.Client
+	sessionMu                          sync.RWMutex
+	ncmSession                         netease.Session
+	ncmPath                            string
+	secretStore                        core.Secrets
+	ctx                                context.Context
+	cancel                             context.CancelFunc
+	authStatus, authKey, authURL, qr   string
+	authExpires                        time.Time
+	authBusy, pollBusy                 bool
 }
 
 func fullRoot(cx *core.Scope) core.Node {
@@ -171,29 +177,30 @@ func fullRoot(cx *core.Scope) core.Node {
 }
 func newNativeApp(cx *core.Scope) *nativeApp {
 	a := &nativeApp{cx: cx, route: "home", filter: "all", likedSet: map[string]struct{}{}, savedMap: map[string]nativeTrack{}, searchCache: map[string]cachedSearchResult{}, accountCache: map[string]time.Time{}, prefetchInFlight: map[string]bool{}, remoteTrack: map[string]nativeTrack{}, remoteMix: map[string]nativeCollection{}, remotePages: map[string][]string{}, remoteURL: map[string]cachedNeteaseStream{}, remoteLyrics: map[string][]nativeLyric{}, lyricsLoading: map[string]bool{}, ncm: netease.NewClient(), bili: bilibili.NewClient(), yt: youtube.NewClient()}
+	a.ctx, a.cancel = context.WithCancel(context.Background())
+	a.account = state.NewAccountScope(a.ctx, 0)
 	a.sources = source.NewRegistry(
-		source.NetEaseAdapter{Client: a.ncm, Session: func() netease.Session { return a.ncmSession }},
+		source.NetEaseAdapter{Client: a.ncm, Session: a.currentSession},
 		source.BilibiliAdapter{Client: a.bili},
 		source.YouTubeAdapter{Client: a.yt},
 	)
-	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.screen = core.NewSignal(cx, &nativeScreen{})
 	a.player = core.NewSignal(cx, &nativePlayback{})
-	var saved state.Local
 	dir := cx.DataDir()
+	prefsExisted := false
+	var prefsErr error
 	if dir != "" {
 		a.path = filepath.Join(dir, "native-interlude.json")
 		a.sessionPath = filepath.Join(dir, "playback-session.json")
-		saved, _ = state.Read(a.path)
-		if len(saved.Prefs) > 0 {
-			_ = json.Unmarshal(saved.Prefs, &a.prefs)
-		}
+		prefsExisted, prefsErr = a.loadPrefs(a.path)
 		a.cache, _ = audiocache.Open(filepath.Join(dir, "audio-cache"), audiocache.DefaultMaxBytes)
 		a.ncmPath = filepath.Join(dir, "netease-session.json")
 	}
 	a.rebuildPrefIndex()
 	a.theme = "sun"
-	a.save()
+	if prefsErr == nil && !prefsExisted {
+		a.save()
+	}
 	a.p = &controller{cx: cx, onState: a.updatePlayer, nativeAdvance: a.advance}
 	a.restoreSession()
 	cx.SetAppearance(core.AppearanceDark)
@@ -207,6 +214,10 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 		}
 		a.saveSession(true)
 		a.closeEdits()
+		a.playArb.Close()
+		if a.account != nil {
+			a.account.Close()
+		}
 		a.cancel()
 		a.p.closePlayer()
 	})
@@ -224,9 +235,67 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	a.refresh()
 	return a
 }
+func (a *nativeApp) currentSession() netease.Session {
+	a.sessionMu.RLock()
+	defer a.sessionMu.RUnlock()
+	return a.ncmSession
+}
+func (a *nativeApp) setSession(s netease.Session) {
+	a.sessionMu.Lock()
+	a.ncmSession = s
+	a.sessionMu.Unlock()
+}
+func (a *nativeApp) accountSnapshot() (state.SessionSnapshot, netease.Session) {
+	if a.account == nil {
+		a.account = state.NewAccountScope(a.ctx, a.currentSession().UserID)
+	}
+	return a.account.Snapshot(), a.currentSession()
+}
+func (a *nativeApp) resetAccountScope(s netease.Session) state.SessionSnapshot {
+	a.setSession(s)
+	if a.prefetchTimer != nil {
+		a.prefetchTimer.Stop()
+		a.prefetchTimer = nil
+	}
+	clear(a.prefetchInFlight)
+	clear(a.lyricsLoading)
+	a.searchEpoch++
+	a.heartEpoch++
+	a.fallbackEpoch++
+	if a.account == nil {
+		a.account = state.NewAccountScope(a.ctx, s.UserID)
+		return a.account.Snapshot()
+	}
+	return a.account.Reset(a.ctx, s.UserID)
+}
+func (a *nativeApp) loadPrefs(path string) (bool, error) {
+	if path == "" {
+		return false, nil
+	}
+	saved, existed, err := state.ReadFile(path)
+	if err != nil {
+		a.prefsProtected = true
+		a.problem = "配置文件读取失败，已保留原文件，请检查后恢复"
+		return existed, err
+	}
+	if len(saved.Prefs) > 0 {
+		var loaded nativePrefs
+		if err := json.Unmarshal(saved.Prefs, &loaded); err != nil {
+			a.prefsProtected = true
+			a.problem = "配置文件解析失败，已保留原文件，请检查后恢复"
+			return true, err
+		}
+		a.prefs = loaded
+	}
+	return existed, nil
+}
 func (a *nativeApp) save() bool {
 	if a.path == "" {
 		return true
+	}
+	if a.prefsProtected {
+		a.notice = "原配置文件异常，已保留原文件，暂不覆盖写入"
+		return false
 	}
 	b, err := json.Marshal(a.prefs)
 	if err == nil && !state.ValidPrefs(b) {
@@ -607,6 +676,9 @@ func (a *nativeApp) advance(dir int, play, ended bool) {
 			}
 			src := a.sourceFor(id)
 			if a.assign(id, src, play, true) {
+				a.playArb.Invalidate()
+				a.loadingPlay = false
+				a.notice = ""
 				a.ensureLyricsFor(id)
 				a.refresh()
 				return
@@ -629,6 +701,9 @@ func (a *nativeApp) advance(dir int, play, ended bool) {
 		}
 		src := a.sourceFor(id)
 		if a.assign(id, src, play, true) {
+			a.playArb.Invalidate()
+			a.loadingPlay = false
+			a.notice = ""
 			a.ensureLyricsFor(id)
 			a.refresh()
 			return

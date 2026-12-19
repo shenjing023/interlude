@@ -58,7 +58,7 @@ func friendlyError(err error, fallback string) string {
 }
 
 func (a *nativeApp) resumeAuth() {
-	if a.ncmSession.Valid() {
+	if a.currentSession().Valid() {
 		a.verifyNeteaseSession()
 	}
 }
@@ -127,16 +127,16 @@ func (a *nativeApp) reloadAccount(route string, force bool) {
 			return
 		}
 	}
-	if route == "recommend" || (a.authStatus == "connected" && a.ncmSession.Valid()) {
+	if route == "recommend" || (a.authStatus == "connected" && a.currentSession().Valid()) {
 		a.fetchAccount(accountAction(route), "")
 	}
 }
 
 func (a *nativeApp) fetchAccount(kind, arg string) {
-	if kind == "" || a.authBusy {
+	if kind == "" {
 		return
 	}
-	if kind == "netease-recommend" || kind == "netease-playlist" || (a.ncmSession.Valid() && a.authStatus == "connected") {
+	if kind == "netease-recommend" || kind == "netease-playlist" || (a.currentSession().Valid() && a.authStatus == "connected") {
 		a.fetchNeteaseAccount(kind, arg)
 		return
 	}
@@ -252,10 +252,12 @@ func (a *nativeApp) search(raw, filter string, force bool) {
 	}
 	a.refresh()
 
+	snap, sess := a.accountSnapshot()
+	searchCtx := source.WithNetEaseSession(snap.Ctx, sess)
 	for _, src := range targets {
 		provider := src
 		go func() {
-			found, err := provider.Search(a.ctx, q, limit)
+			found, err := provider.Search(searchCtx, q, limit)
 			items := make([]nativeTrack, 0, len(found))
 			for _, t := range found {
 				items = append(items, nativeTrack{
@@ -271,6 +273,9 @@ func (a *nativeApp) search(raw, filter string, force bool) {
 				})
 			}
 			a.cx.Post(func() {
+				if !a.account.Matches(snap) {
+					return
+				}
 				a.finishSourceSearch(epoch, q, f, provider.Key(), items, err)
 			})
 		}()
@@ -365,8 +370,11 @@ func (a *nativeApp) saveFallback(neteaseID, fallbackID string) {
 	_ = a.save()
 }
 
-func (a *nativeApp) resolveWithFallback(id string, provider source.AudioSource, rawID string, track nativeTrack, pinned string) (source.Stream, string, error) {
-	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+func (a *nativeApp) resolveWithFallback(parentCtx context.Context, id string, provider source.AudioSource, rawID string, track nativeTrack, pinned string) (source.Stream, string, error) {
+	if parentCtx == nil {
+		parentCtx = a.ctx
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
 	defer cancel()
 	target := source.Track{
 		ID:      id,
@@ -408,10 +416,12 @@ func (a *nativeApp) loadFallbackCandidates(id string) {
 		Seconds: t.Seconds,
 		Source:  "netease",
 	}
+	snap, sess := a.accountSnapshot()
+	fbCtx := source.WithNetEaseSession(snap.Ctx, sess)
 	go func() {
-		cands := a.sources.MatchFallback(a.ctx, target, "netease", 5)
+		cands := a.sources.MatchFallback(fbCtx, target, "netease", 5)
 		a.cx.Post(func() {
-			if epoch != a.fallbackEpoch || a.fallbackFor != id {
+			if epoch != a.fallbackEpoch || a.fallbackFor != id || !a.account.Matches(snap) {
 				return
 			}
 			a.fallbackBusy = false
@@ -469,13 +479,17 @@ func (a *nativeApp) playRemoteTrack(id string, openPlayer bool, advanceDir int) 
 		a.fail("暂不支持播放该曲目")
 		return
 	}
+
+	// Always invalidate prior in-flight play requests BEFORE checking cache so
+	// "last play intent wins" holds even when switching from uncached A to cached B.
+	snap, sess := a.accountSnapshot()
+	epoch, playCtx := a.playArb.Begin(snap.Ctx)
 	if a.tryPlayCached(id, provider, rawID, openPlayer) {
 		a.loadingPlay = false
+		a.notice = ""
 		return
 	}
 
-	a.playEpoch++
-	epoch := a.playEpoch
 	trackMeta, _ := a.track(id)
 	pinned := a.pinnedFallback(id)
 	a.problem = ""
@@ -487,10 +501,11 @@ func (a *nativeApp) playRemoteTrack(id string, openPlayer bool, advanceDir int) 
 	}
 	a.updatePlayer("")
 	a.refresh()
+	resolveCtx := source.WithNetEaseSession(playCtx, sess)
 	go func() {
-		st, matchedID, err := a.resolveWithFallback(id, provider, rawID, trackMeta, pinned)
+		st, matchedID, err := a.resolveWithFallback(resolveCtx, id, provider, rawID, trackMeta, pinned)
 		a.cx.Post(func() {
-			if epoch != a.playEpoch {
+			if !a.playArb.IsCurrent(epoch) || !a.account.Matches(snap) {
 				return
 			}
 			a.loadingPlay = false
@@ -652,9 +667,14 @@ func (a *nativeApp) prefetchTrack(id string) {
 	a.prefetchInFlight[id] = true
 	trackMeta, _ := a.track(id)
 	pinned := a.pinnedFallback(id)
+	snap, sess := a.accountSnapshot()
+	prefetchCtx := source.WithNetEaseSession(snap.Ctx, sess)
 	go func() {
-		st, matchedID, err := a.resolveWithFallback(id, provider, rawID, trackMeta, pinned)
+		st, matchedID, err := a.resolveWithFallback(prefetchCtx, id, provider, rawID, trackMeta, pinned)
 		a.cx.Post(func() {
+			if !a.account.Matches(snap) {
+				return
+			}
 			delete(a.prefetchInFlight, id)
 			if err != nil || st.URL == "" {
 				return
@@ -707,8 +727,10 @@ func (a *nativeApp) ensureLyrics(id string, provider source.AudioSource, rawID s
 	if a.current == id {
 		a.updatePlayer("")
 	}
+	snap, sess := a.accountSnapshot()
+	lyricCtx := source.WithNetEaseSession(snap.Ctx, sess)
 	go func() {
-		lines, err := lp.Lyrics(a.ctx, rawID)
+		lines, err := lp.Lyrics(lyricCtx, rawID)
 		var out []nativeLyric
 		if err == nil {
 			out = make([]nativeLyric, 0, len(lines))
@@ -717,6 +739,9 @@ func (a *nativeApp) ensureLyrics(id string, provider source.AudioSource, rawID s
 			}
 		}
 		a.cx.Post(func() {
+			if !a.account.Matches(snap) {
+				return
+			}
 			delete(a.lyricsLoading, id)
 			if err == nil {
 				a.remoteLyrics[id] = out

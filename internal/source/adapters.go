@@ -11,6 +11,26 @@ import (
 	"github.com/shenjing023/interlude/internal/youtube"
 )
 
+type neteaseSessionContextKey struct{}
+
+// WithNetEaseSession binds a fixed NetEase session snapshot to ctx so
+// background operations never observe a later logout or account switch.
+func WithNetEaseSession(ctx context.Context, sess netease.Session) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, neteaseSessionContextKey{}, sess)
+}
+
+// NetEaseSessionFromContext extracts a pinned NetEase session snapshot from ctx.
+func NetEaseSessionFromContext(ctx context.Context) (netease.Session, bool) {
+	if ctx == nil {
+		return netease.Session{}, false
+	}
+	sess, ok := ctx.Value(neteaseSessionContextKey{}).(netease.Session)
+	return sess, ok
+}
+
 // NetEaseAdapter adapts *netease.Client to AudioSource and LyricProvider.
 type NetEaseAdapter struct {
 	Client  *netease.Client
@@ -20,7 +40,10 @@ type NetEaseAdapter struct {
 func (a NetEaseAdapter) Key() string   { return "netease" }
 func (a NetEaseAdapter) Label() string { return "网易云" }
 
-func (a NetEaseAdapter) session() netease.Session {
+func (a NetEaseAdapter) session(ctx context.Context) netease.Session {
+	if sess, ok := NetEaseSessionFromContext(ctx); ok {
+		return sess
+	}
 	if a.Session != nil {
 		return a.Session()
 	}
@@ -31,7 +54,7 @@ func (a NetEaseAdapter) Search(ctx context.Context, query string, limit int) ([]
 	if a.Client == nil {
 		return nil, errors.New("网易云客户端未初始化")
 	}
-	tracks, err := a.Client.SearchSongs(ctx, a.session(), query, limit)
+	tracks, err := a.Client.SearchSongs(ctx, a.session(ctx), query, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +106,7 @@ func (a NetEaseAdapter) Resolve(ctx context.Context, rawID string) (Stream, erro
 	if a.Client == nil {
 		return Stream{}, errors.New("网易云客户端未初始化")
 	}
-	st, err := a.Client.SongURL(ctx, a.session(), rawID, "jymaster")
+	st, err := a.Client.SongURL(ctx, a.session(ctx), rawID, "jymaster")
 	if err != nil {
 		return Stream{}, err
 	}
@@ -101,7 +124,7 @@ func (a NetEaseAdapter) Lyrics(ctx context.Context, rawID string) ([]LyricLine, 
 	if a.Client == nil {
 		return nil, errors.New("网易云客户端未初始化")
 	}
-	lines, err := a.Client.SongTimedLyrics(ctx, a.session(), rawID)
+	lines, err := a.Client.SongTimedLyrics(ctx, a.session(ctx), rawID)
 	if err != nil {
 		return nil, err
 	}

@@ -195,7 +195,7 @@ func (a *nativeApp) refresh() {
 			}
 		}
 		if a.sheet != "login" {
-			s.Busy = a.authBusy
+			s.Busy = a.account != nil && a.account.IsRequestBusy("netease-playlist", strings.TrimPrefix(a.playlist, "r:"))
 		}
 	case "likes":
 		s.Tracks = a.tracks(likes)
@@ -215,7 +215,7 @@ func (a *nativeApp) refresh() {
 	case "cloud", "recommend", "daily":
 		s.Rows, s.Tracks = a.accountRows(a.route)
 		if a.sheet != "login" {
-			s.Busy = a.authBusy
+			s.Busy = a.account != nil && a.account.IsRequestBusy(accountAction(a.route), "")
 		}
 	case "settings":
 		login := "未登录"

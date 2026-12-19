@@ -37,7 +37,7 @@ func (a *nativeApp) loadNeteaseSession() {
 			if raw, err := os.ReadFile(a.ncmPath); err == nil {
 				var s netease.Session
 				if json.Unmarshal(raw, &s) == nil && s.Valid() {
-					a.ncmSession = s
+					a.resetAccountScope(s)
 				}
 			}
 		}
@@ -52,8 +52,8 @@ func (a *nativeApp) loadNeteaseSession() {
 			return
 		}
 		a.cx.Post(func() {
-			if a.accountEpoch == 0 && !a.ncmSession.Valid() {
-				a.ncmSession = s
+			if a.accountEpoch == 0 && !a.currentSession().Valid() {
+				a.resetAccountScope(s)
 				a.verifyNeteaseSession()
 				a.refresh()
 			}
@@ -89,23 +89,25 @@ func (a *nativeApp) persistNeteaseSession(s netease.Session) error {
 }
 
 func (a *nativeApp) verifyNeteaseSession() {
-	if a.authBusy || !a.ncmSession.Valid() || a.ncm == nil {
+	sess := a.currentSession()
+	if a.authBusy || !sess.Valid() || a.ncm == nil {
 		return
 	}
 	a.authBusy = true
 	a.problem = ""
 	a.refresh()
-	sess, epoch := a.ncmSession, a.accountEpoch
+	snap, _ := a.accountSnapshot()
+	epoch := a.accountEpoch
 	go func() {
-		acc, err := a.ncm.Account(a.ctx, sess)
+		acc, err := a.ncm.Account(snap.Ctx, sess)
 		a.cx.Post(func() {
-			if epoch != a.accountEpoch {
+			if epoch != a.accountEpoch || !a.account.Matches(snap) {
 				return
 			}
 			a.authBusy = false
 			if err != nil {
 				if isAuthExpiredError(err) {
-					a.ncmSession = netease.Session{}
+					a.resetAccountScope(netease.Session{})
 					_ = a.persistNeteaseSession(netease.Session{})
 					a.authStatus = "signed-out"
 					a.handle = ""
@@ -121,10 +123,15 @@ func (a *nativeApp) verifyNeteaseSession() {
 				a.refresh()
 				return
 			}
+			prevUID := sess.UserID
 			sess.UserID = acc.UserID
 			sess.Nickname = acc.Nickname
 			sess.VIPType = acc.VIPType
-			a.ncmSession = sess
+			if prevUID != acc.UserID {
+				a.resetAccountScope(sess)
+			} else {
+				a.setSession(sess)
+			}
 			_ = a.persistNeteaseSession(sess)
 			a.authStatus = "connected"
 			a.handle = acc.Nickname
@@ -262,17 +269,17 @@ func (a *nativeApp) pollNeteaseQR(manual bool) {
 					a.fail("无法安全保存登录状态")
 					return
 				}
-				a.ncmSession = sess
+				a.resetAccountScope(sess)
 				a.authStatus = "connected"
 				a.handle = acc.Nickname
 				a.authKey = ""
 				a.authURL = ""
 				a.qr = ""
-				a.heartEpoch++
 				a.heartBusy = false
 				a.heartPlaylistID = ""
 				a.heartPrevTitle = ""
 				a.heartPrevIDs = nil
+				a.accountCache = map[string]time.Time{}
 				a.remoteMix = map[string]nativeCollection{}
 				a.remoteTrack = map[string]nativeTrack{}
 				a.remotePages = map[string][]string{}
@@ -303,11 +310,10 @@ func (a *nativeApp) logoutNetease() {
 		a.fail("无法清除本地登录状态")
 		return
 	}
-	a.ncmSession = netease.Session{}
 	a.accountEpoch++
-	a.searchEpoch++
-	a.playEpoch++
-	a.heartEpoch++
+	a.resetAccountScope(netease.Session{})
+	a.playArb.Invalidate()
+	a.loadingPlay = false
 	a.heartBusy = false
 	a.heartPlaylistID = ""
 	a.heartPrevTitle = ""
@@ -321,6 +327,7 @@ func (a *nativeApp) logoutNetease() {
 	a.qr = ""
 	a.handle = ""
 	a.clearPlayContext()
+	a.accountCache = map[string]time.Time{}
 	a.remoteMix = map[string]nativeCollection{}
 	a.remoteTrack = map[string]nativeTrack{}
 	a.remotePages = map[string][]string{}
@@ -429,18 +436,21 @@ func formatPlayCount(n int64) string {
 }
 
 func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
-	if kind == "" || a.authBusy || a.ncm == nil {
+	if kind == "" || a.ncm == nil {
 		return
 	}
+	sess := a.currentSession()
 	requiresAuth := kind == "netease-my" || kind == "netease-daily"
-	if requiresAuth && (!a.ncmSession.Valid() || a.authStatus != "connected") {
+	if requiresAuth && (!sess.Valid() || a.authStatus != "connected") {
 		a.fail("请先登录网易云音乐")
 		return
 	}
-	a.authBusy = true
+	reqKey, snap, ok := a.account.BeginRequest(kind, arg)
+	if !ok {
+		return
+	}
 	a.problem = ""
 	a.refresh()
-	sess, epoch := a.ncmSession, a.accountEpoch
 	loggedIn := sess.Valid() && a.authStatus == "connected"
 	go func() {
 		var (
@@ -451,22 +461,22 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 		)
 		switch kind {
 		case "netease-my":
-			playlists, err = a.ncm.UserPlaylists(a.ctx, sess, sess.UserID, 100, 0)
+			playlists, err = a.ncm.UserPlaylists(snap.Ctx, sess, sess.UserID, 100, 0)
 		case "netease-recommend":
-			playlists, err = a.ncm.RecommendPlaylists(a.ctx, sess)
+			playlists, err = a.ncm.RecommendPlaylists(snap.Ctx, sess)
 		case "netease-daily":
-			tracks, err = a.ncm.DailySongs(a.ctx, sess)
+			tracks, err = a.ncm.DailySongs(snap.Ctx, sess)
 		case "netease-playlist":
-			detail, err = a.ncm.PlaylistTracks(a.ctx, sess, arg)
+			detail, err = a.ncm.PlaylistTracks(snap.Ctx, sess, arg)
 			tracks = detail.Tracks
 		default:
 			err = errors.New("不支持的网易云请求")
 		}
 		a.cx.Post(func() {
-			if epoch != a.accountEpoch {
+			if !a.account.Matches(snap) {
 				return
 			}
-			a.authBusy = false
+			a.account.EndRequest(snap, reqKey)
 			if err != nil {
 				a.fail(friendlyError(err, "读取网易云数据失败，请检查网络后重试"))
 				return
@@ -564,7 +574,7 @@ func (a *nativeApp) startHeartbeat(playlistArg string) {
 	if a.ncm == nil {
 		return
 	}
-	if !a.ncmSession.Valid() || a.authStatus != "connected" {
+	if !a.currentSession().Valid() || a.authStatus != "connected" {
 		a.openSheet("login")
 		a.notice = "登录网易云音乐后即可开启心动模式"
 		a.refresh()
@@ -623,17 +633,17 @@ func (a *nativeApp) startHeartbeat(playlistArg string) {
 	a.notice = "正在开启心动模式…"
 	a.refresh()
 
-	sess := a.ncmSession
+	snap, sess := a.accountSnapshot()
 	go func() {
 		resolvedPID := pid
 		resolvedSeed := seedID
 		var seedTrack *netease.Track
 
 		if resolvedPID == "" {
-			lists, err := a.ncm.UserPlaylists(a.ctx, sess, sess.UserID, 100, 0)
+			lists, err := a.ncm.UserPlaylists(snap.Ctx, sess, sess.UserID, 100, 0)
 			if err != nil {
 				a.cx.Post(func() {
-					if epoch != a.heartEpoch {
+					if epoch != a.heartEpoch || !a.account.Matches(snap) {
 						return
 					}
 					a.heartBusy = false
@@ -659,7 +669,7 @@ func (a *nativeApp) startHeartbeat(playlistArg string) {
 		}
 		if resolvedPID == "" {
 			a.cx.Post(func() {
-				if epoch != a.heartEpoch {
+				if epoch != a.heartEpoch || !a.account.Matches(snap) {
 					return
 				}
 				a.heartBusy = false
@@ -670,10 +680,10 @@ func (a *nativeApp) startHeartbeat(playlistArg string) {
 		}
 
 		if resolvedSeed == "" {
-			detail, err := a.ncm.PlaylistTracks(a.ctx, sess, resolvedPID)
+			detail, err := a.ncm.PlaylistTracks(snap.Ctx, sess, resolvedPID)
 			if err != nil {
 				a.cx.Post(func() {
-					if epoch != a.heartEpoch {
+					if epoch != a.heartEpoch || !a.account.Matches(snap) {
 						return
 					}
 					a.heartBusy = false
@@ -693,7 +703,7 @@ func (a *nativeApp) startHeartbeat(playlistArg string) {
 			}
 			if len(cands) == 0 {
 				a.cx.Post(func() {
-					if epoch != a.heartEpoch {
+					if epoch != a.heartEpoch || !a.account.Matches(snap) {
 						return
 					}
 					a.heartBusy = false
@@ -707,9 +717,9 @@ func (a *nativeApp) startHeartbeat(playlistArg string) {
 			seedTrack = &pick
 		}
 
-		items, err := a.ncm.IntelligenceList(a.ctx, sess, resolvedSeed, resolvedPID, resolvedSeed, 1)
+		items, err := a.ncm.IntelligenceList(snap.Ctx, sess, resolvedSeed, resolvedPID, resolvedSeed, 1)
 		a.cx.Post(func() {
-			if epoch != a.heartEpoch {
+			if epoch != a.heartEpoch || !a.account.Matches(snap) {
 				return
 			}
 			a.heartBusy = false
@@ -802,33 +812,42 @@ func (a *nativeApp) scheduleCacheRemoteTrack(id, rawURL, ext string, headers map
 	if a.cache == nil || id == "" || rawURL == "" {
 		return
 	}
+	snap, _ := a.accountSnapshot()
 	if len(headers) == 0 {
-		a.cacheRemoteTrack(id, rawURL, ext, headers)
+		a.cacheRemoteTrackWithSnapshot(snap, id, rawURL, ext, headers)
 		return
 	}
 	// Delay background caching briefly for header-authenticated streams (e.g. Bilibili CDN)
 	// so the downloader does not contend with the player's initial connection.
 	time.AfterFunc(2500*time.Millisecond, func() {
 		a.cx.Post(func() {
-			if a.cache == nil || a.cache.Has(id) {
+			if !a.account.Matches(snap) || a.cache == nil || a.cache.Has(id) {
 				return
 			}
-			a.cacheRemoteTrack(id, rawURL, ext, headers)
+			a.cacheRemoteTrackWithSnapshot(snap, id, rawURL, ext, headers)
 		})
 	})
 }
 
 func (a *nativeApp) cacheRemoteTrack(id, rawURL, ext string, headers map[string]string) {
+	snap, _ := a.accountSnapshot()
+	a.cacheRemoteTrackWithSnapshot(snap, id, rawURL, ext, headers)
+}
+
+func (a *nativeApp) cacheRemoteTrackWithSnapshot(snap accountSessionSnapshot, id, rawURL, ext string, headers map[string]string) {
 	if a.cache == nil || id == "" || rawURL == "" {
 		return
 	}
 	keep := a.current
 	go func() {
-		p, err := a.cache.DownloadWithHeaders(a.ctx, nil, id, rawURL, ext, keep, headers)
+		p, err := a.cache.DownloadWithHeaders(snap.Ctx, nil, id, rawURL, ext, keep, headers)
 		if err != nil || p == "" {
 			return
 		}
 		a.cx.Post(func() {
+			if !a.account.Matches(snap) {
+				return
+			}
 			// If the active track is still stuck buffering or errored out on the remote stream,
 			// seamlessly switch to the newly cached local file.
 			if a.current == id && (a.p.buffering || a.playErr != "") {

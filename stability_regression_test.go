@@ -1,0 +1,181 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestP1FastSwitchUncachedThenCachedKeepsLatest(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+	idB := seedNeteaseTrack(t, app, m, "r:netease:2002", "已缓存曲目 B")
+
+	// Register uncached track A metadata without caching its audio.
+	idA := "r:netease:1001"
+	var epochA uint64
+	var ctxACanceled bool
+
+	runState(app, m, func() {
+		m.remoteTrack[idA] = nativeTrack{
+			ID:       idA,
+			Title:    "未缓存曲目 A",
+			Artist:   "测试歌手",
+			Source:   "netease",
+			Seconds:  180,
+			Playable: true,
+		}
+		// Simulate uncached A starting an async play resolution.
+		snap, _ := m.accountSnapshot()
+		var ctxA interface{ Err() error }
+		epochA, ctxA = m.playArb.Begin(snap.Ctx)
+		m.loadingPlay = true
+
+		// User immediately taps cached track B before A finishes.
+		m.playRemoteTrack(idB, true, 0)
+		ctxACanceled = ctxA.Err() != nil
+	})
+
+	if !ctxACanceled {
+		t.Fatal("expected in-flight resolve context for track A to be cancelled when cached B is tapped")
+	}
+	if m.playArb.IsCurrent(epochA) {
+		t.Fatal("stale track A epoch must not remain current after cached B starts playing")
+	}
+	if m.current != idB || !m.p.playing {
+		t.Fatalf("expected cached track B playing, got current=%q playing=%v", m.current, m.p.playing)
+	}
+	if np := app.NowPlaying(); np.Title != "已缓存曲目 B" {
+		t.Fatalf("expected NowPlaying title to remain B, got %q", np.Title)
+	}
+	if m.loadingPlay {
+		t.Fatal("expected loadingPlay to be cleared once cached track B starts")
+	}
+}
+
+func TestP1CorruptedPrefsPreservedByteForByte(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+	dir := t.TempDir()
+
+	// 1. Corrupted existing config must be preserved byte-for-byte and never overwritten.
+	corruptPath := filepath.Join(dir, "native-interlude.json")
+	rawCorrupt := []byte(`{"preferences": {broken json`)
+	if err := os.WriteFile(corruptPath, rawCorrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runState(app, m, func() {
+		m.path = corruptPath
+		m.prefsProtected = false
+		m.problem = ""
+		existed, err := m.loadPrefs(corruptPath)
+		if !existed || err == nil {
+			t.Fatalf("expected corrupted config to report existed=true and error, got existed=%v err=%v", existed, err)
+		}
+		if !m.prefsProtected {
+			t.Fatal("expected prefsProtected to be enabled on corrupted config")
+		}
+		if m.save() {
+			t.Fatal("save() must refuse to overwrite a protected corrupted config file")
+		}
+	})
+	gotBytes, err := os.ReadFile(corruptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBytes, rawCorrupt) {
+		t.Fatalf("corrupted config file was altered: got %q, want %q", gotBytes, rawCorrupt)
+	}
+
+	// 2. First install (file does not exist) initializes and saves normally.
+	freshPath := filepath.Join(dir, "fresh-interlude.json")
+	runState(app, m, func() {
+		m.path = freshPath
+		m.prefsProtected = false
+		m.problem = ""
+		existed, err := m.loadPrefs(freshPath)
+		if existed || err != nil {
+			t.Fatalf("expected fresh install existed=false err=nil, got existed=%v err=%v", existed, err)
+		}
+		if m.prefsProtected {
+			t.Fatal("fresh install must not set prefsProtected")
+		}
+		if !m.save() {
+			t.Fatal("fresh install save() should succeed")
+		}
+	})
+	if _, err := os.Stat(freshPath); err != nil {
+		t.Fatalf("expected fresh install to create config file: %v", err)
+	}
+}
+
+func TestP1AccountSwitchIsolatesStalePrefetch(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+
+	runState(app, m, func() {
+		// Account 1 active.
+		sess1 := m.currentSession()
+		sess1.UserID = 1001
+		sess1.MusicU = "account1-token"
+		m.resetAccountScope(sess1)
+		m.authStatus = "connected"
+
+		snap1, _ := m.accountSnapshot()
+		m.prefetchInFlight["r:netease:9001"] = true
+
+		// Switch to Account 2.
+		sess2 := sess1
+		sess2.UserID = 2002
+		sess2.MusicU = "account2-token"
+		m.resetAccountScope(sess2)
+
+		if snap1.Ctx.Err() == nil {
+			t.Fatal("expected account 1 context to be cancelled on account switch")
+		}
+		if m.account.Matches(snap1) {
+			t.Fatal("account 1 snapshot must not match after switching to account 2")
+		}
+		if len(m.prefetchInFlight) != 0 {
+			t.Fatalf("expected prefetchInFlight to be cleared on account switch, got %v", m.prefetchInFlight)
+		}
+
+		// Simulate stale Account 1 prefetch callback attempting to write back.
+		if m.account.Matches(snap1) {
+			m.remoteURL["r:netease:9001"] = cachedNeteaseStream{url: "https://stale.invalid/9001.mp3"}
+		}
+		if _, leaked := m.remoteURL["r:netease:9001"]; leaked {
+			t.Fatal("stale account 1 prefetch result leaked into account 2 state")
+		}
+	})
+}
+
+func TestP2AccountPagesDoNotBlockEachOther(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+
+	runState(app, m, func() {
+		// Even while authBusy is true (e.g. login verification in progress),
+		// per-page content requests are tracked independently.
+		m.authBusy = true
+		kMy, snapMy, okMy := m.account.BeginRequest("netease-my", "")
+		if !okMy {
+			t.Fatal("expected netease-my to begin")
+		}
+		kDaily, snapDaily, okDaily := m.account.BeginRequest("netease-daily", "")
+		if !okDaily {
+			t.Fatal("expected netease-daily to begin while netease-my is in flight")
+		}
+		m.route = "daily"
+		m.refresh()
+		if !m.screen.Get().Busy {
+			t.Fatal("expected daily screen to report Busy while netease-daily is in flight")
+		}
+		m.account.EndRequest(snapDaily, kDaily)
+		m.refresh()
+		if m.screen.Get().Busy {
+			t.Fatal("expected daily screen Busy to clear once netease-daily completes")
+		}
+		if !m.account.IsRequestBusy("netease-my", "") {
+			t.Fatal("expected netease-my to remain in flight independently")
+		}
+		m.account.EndRequest(snapMy, kMy)
+	})
+}
