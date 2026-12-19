@@ -1,7 +1,9 @@
-import { Canvas, Image, Text, View, computed } from "nsgo";
+import { Canvas, Image, Text, View, cleanup, computed, createAnimatedValue, reduceMotion } from "nsgo";
+import type { CompositeAnimation } from "nsgo";
 import { action, nav, readPlayback, toggle } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
 import { Icon } from "../icons";
+import { SPRINGS, springPop, springTo } from "../motion";
 import { ash, colors, row } from "../tokens";
 
 export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
@@ -9,13 +11,23 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
   const fraction = computed(() => (v().duration > 0 ? Math.min(1, Math.max(0, v().position / v().duration)) : 0));
   const cover = computed(() => v().track.cover || "");
   const playing = computed(() => !!v().playing);
+  const loading = computed(() => !!v().loading);
   const title = computed(() => v().track.title || "暂无曲目");
   const subtitle = computed(() =>
     v().problem
       ? "播放失败 · 点开重试"
-      : [v().playing ? "播放中" : "已暂停", v().track.artist].filter(Boolean).join(" · ")
+      : [loading() ? "正在加载" : v().playing ? "播放中" : "已暂停", v().track.artist].filter(Boolean).join(" · ")
   );
   const left = () => !!p.s.leftHand;
+  const appear = createAnimatedValue(reduceMotion() ? 1 : 0);
+  const appearRun = springTo(appear, 1, SPRINGS.card);
+  const appearY = appear.interpolate({ inputRange: [0, 1], outputRange: [10, 0], extrapolate: "clamp" });
+  const playScale = createAnimatedValue(1);
+  let playAnim: CompositeAnimation | null = null;
+  cleanup(() => {
+    appearRun?.stop();
+    playAnim?.stop();
+  });
 
   return (
     <View
@@ -33,6 +45,8 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
         borderRadius: 22,
         overflow: "hidden",
         gap: 2,
+        opacity: appear,
+        transform: [{ translateY: appearY }],
       }}
     >
       <View
@@ -50,7 +64,7 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
           minHeight: 54,
           gap: 12,
         }}
-        pressedStyle={{ opacity: 0.72 }}
+        pressedStyle={{ opacity: 0.78, transform: [{ scale: 0.985 }] }}
         focusVisibleStyle={{ borderWidth: 1, borderColor: p.accent }}
       >
         <View
@@ -90,7 +104,11 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
         accessible={true}
         focusable={true}
         accessibilityLabel={playing() ? "暂停" : "播放"}
-        onPress={toggle}
+        onPress={() => {
+          playAnim?.stop();
+          playAnim = springPop(playScale, 0.86);
+          toggle();
+        }}
         style={{
           width: 42,
           height: 42,
@@ -98,8 +116,9 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
           backgroundColor: "rgba(255,255,255,0.06)",
           alignItems: "center",
           justifyContent: "center",
+          transform: [{ scale: playScale }],
         }}
-        pressedStyle={{ opacity: 0.7 }}
+        pressedStyle={{ opacity: 0.76, transform: [{ scale: 0.9 }] }}
         focusVisibleStyle={{ borderWidth: 1, borderColor: p.accent }}
       >
         <Icon glyph="power" tint={colors.paperBright} size={18} fold={playing() ? 1 : 0} />
@@ -113,7 +132,7 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
         accessibilityLabel={"播放队列，" + p.s.queueSize + " 首"}
         onPress={() => action("open-queue", "")}
         style={{ width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" }}
-        pressedStyle={{ opacity: 0.7 }}
+        pressedStyle={{ opacity: 0.76, transform: [{ scale: 0.9 }] }}
         focusVisibleStyle={{ borderWidth: 1, borderColor: p.accent }}
       >
         <Icon glyph="queue" tint="#AEB4BC" size={19} />

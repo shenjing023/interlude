@@ -35,6 +35,7 @@ type Track struct {
 type Stream struct {
 	URL      string
 	Ext      string
+	Quality  string
 	Duration int
 	Headers  map[string]string
 }
@@ -287,9 +288,9 @@ func (c *Client) fetchPlayer(ctx context.Context, videoID string, prof innerTube
 	}
 
 	dur, _ := strconv.Atoi(res.VideoDetails.LengthSeconds)
-	bestURL, bestExt, approxDur := pickBestAudio(res.StreamingData.AdaptiveFormats, true)
+	bestURL, bestExt, quality, approxDur := pickBestAudio(res.StreamingData.AdaptiveFormats, true)
 	if bestURL == "" {
-		bestURL, bestExt, approxDur = pickBestAudio(res.StreamingData.Formats, false)
+		bestURL, bestExt, quality, approxDur = pickBestAudio(res.StreamingData.Formats, false)
 	}
 	if dur <= 0 && approxDur > 0 {
 		dur = approxDur
@@ -300,6 +301,7 @@ func (c *Client) fetchPlayer(ctx context.Context, videoID string, prof innerTube
 	return Stream{
 		URL:      bestURL,
 		Ext:      bestExt,
+		Quality:  quality,
 		Duration: dur,
 		Headers: map[string]string{
 			"User-Agent": prof.ua,
@@ -309,8 +311,9 @@ func (c *Client) fetchPlayer(ctx context.Context, videoID string, prof innerTube
 	}, nil
 }
 
-func pickBestAudio(formats []streamFormat, audioOnly bool) (bestURL, bestExt string, dur int) {
+func pickBestAudio(formats []streamFormat, audioOnly bool) (bestURL, bestExt, quality string, dur int) {
 	bestScore := -1
+	bestBitrate := 0
 	for _, f := range formats {
 		u := strings.TrimSpace(f.URL)
 		mime := strings.ToLower(f.MimeType)
@@ -323,12 +326,13 @@ func pickBestAudio(formats []streamFormat, audioOnly bool) (bestURL, bestExt str
 		score := f.Bitrate
 		ext := "m4a"
 		switch {
-		case strings.HasPrefix(mime, "audio/mp4"):
-			ext = "m4a"
-			// Prefer AAC/M4A for native Android/desktop compatibility.
-			score += 1 << 28
 		case strings.HasPrefix(mime, "audio/webm"):
 			ext = "webm"
+			// Opus delivers higher perceptual quality at the same bitrate and is natively supported on Android.
+			score += (1 << 28) + 32000
+		case strings.HasPrefix(mime, "audio/mp4"):
+			ext = "m4a"
+			score += 1 << 28
 		case strings.HasPrefix(mime, "video/mp4"):
 			ext = "mp4"
 			score += 1 << 27
@@ -339,12 +343,21 @@ func pickBestAudio(formats []streamFormat, audioOnly bool) (bestURL, bestExt str
 			bestScore = score
 			bestURL = u
 			bestExt = ext
+			bestBitrate = f.Bitrate
 			if ms, err := strconv.Atoi(f.ApproxDurationMs); err == nil && ms > 0 {
 				dur = ms / 1000
 			}
 		}
 	}
-	return bestURL, bestExt, dur
+	if bestBitrate > 0 {
+		kbps := bestBitrate / 1000
+		if bestExt == "webm" {
+			quality = fmt.Sprintf("Opus %dk", kbps)
+		} else if bestExt == "m4a" {
+			quality = fmt.Sprintf("AAC %dk", kbps)
+		}
+	}
+	return bestURL, bestExt, quality, dur
 }
 
 func (c *Client) postJSON(ctx context.Context, endpoint string, payload any, ua, clientID, clientVersion string) ([]byte, error) {

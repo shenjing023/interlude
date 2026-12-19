@@ -1,5 +1,5 @@
 import { Canvas, Scroll, Text, View, computed, safeAreaInsets } from "nsgo";
-import type { YNode } from "nsgo";
+import type { AnimatedValue, YNode } from "nsgo";
 import { fill } from "../tokens";
 
 export type LyricItem = { time: number; text: string } | string;
@@ -57,9 +57,10 @@ function LyricRow(p: {
 
 export function LyricsOverlay(p: {
   open: boolean;
-  progress: number;
+  anim: AnimatedValue;
   height: number;
   lyrics: LyricItem[];
+  loading?: boolean;
   activeIdx: () => number;
   onRef: (node: YNode | undefined) => void;
   onHeight: (h: number) => void;
@@ -68,6 +69,8 @@ export function LyricsOverlay(p: {
   onClose: () => void;
 }) {
   const insets = safeAreaInsets();
+  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [20, 0], extrapolate: "clamp" });
+  const opacity = p.anim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" });
 
   return (
     <View
@@ -78,12 +81,13 @@ export function LyricsOverlay(p: {
       onPress={p.onClose}
       style={{
         position: "absolute",
-        top: Math.round((1 - p.progress) * 18),
+        top: 0,
         left: 0,
         right: 0,
-        bottom: 268 + insets().bottom - Math.round((1 - p.progress) * 18),
+        bottom: 268 + insets().bottom,
         paddingTop: Math.max(44, insets().top + 8),
-        opacity: p.progress,
+        opacity,
+        transform: [{ translateY }],
         pointerEvents: p.open ? "auto" : "none",
       }}
     >
@@ -138,7 +142,9 @@ export function LyricsOverlay(p: {
           onPress={p.onClose}
           style={{ flex: 1, justifyContent: "center", alignItems: "center", gap: 8 }}
         >
-          <Text style={{ color: "rgba(242,240,232,0.68)", fontSize: 16, fontWeight: "600" }}>暂无歌词</Text>
+          <Text style={{ color: "rgba(242,240,232,0.68)", fontSize: 16, fontWeight: "600" }}>
+            {p.loading ? "正在加载歌词…" : "暂无歌词"}
+          </Text>
         </View>
       )}
     </View>

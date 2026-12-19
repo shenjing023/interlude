@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +13,49 @@ import (
 	"github.com/shenjing023/interlude/internal/source"
 	"rsc.io/qr"
 )
+
+func isAuthExpiredError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "失效") || strings.Contains(msg, "请先登录") || strings.Contains(msg, "未登录")
+}
+
+func friendlyError(err error, fallback string) string {
+	if err == nil {
+		return fallback
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "网络请求超时，请稍后重试"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		if ne.Timeout() {
+			return "网络请求超时，请稍后重试"
+		}
+		return "网络连接失败，请检查网络后重试"
+	}
+	msg := strings.TrimSpace(err.Error())
+	low := strings.ToLower(msg)
+	for _, kw := range []string{
+		"dial tcp", "no such host", "network is unreachable", "connection refused",
+		"connection reset", "broken pipe", "i/o timeout", "tls handshake", "eof",
+		"client.timeout", "context deadline", "context canceled", "http:",
+		"wsarecv", "wsasend", "connectex",
+	} {
+		if strings.Contains(low, kw) {
+			if strings.Contains(low, "timeout") || strings.Contains(low, "deadline") {
+				return "网络请求超时，请稍后重试"
+			}
+			return "网络连接失败，请检查网络后重试"
+		}
+	}
+	if msg == "" {
+		return fallback
+	}
+	return msg
+}
 
 func (a *nativeApp) resumeAuth() {
 	if a.ncmSession.Valid() {
@@ -271,7 +318,7 @@ func (a *nativeApp) finishSourceSearch(epoch uint64, q, filter, srcKey string, i
 	} else if !a.searchBusy {
 		if len(a.searchErrs) > 0 {
 			if filter != "all" && err != nil {
-				a.problem = err.Error()
+				a.problem = friendlyError(err, "暂无法连接 "+strings.Join(a.searchErrs, "、")+"，请检查网络后重试")
 			} else {
 				a.problem = "暂无法连接 " + strings.Join(a.searchErrs, "、") + "，请检查网络后重试"
 			}
@@ -280,6 +327,133 @@ func (a *nativeApp) finishSourceSearch(epoch uint64, q, filter, srcKey string, i
 		}
 	}
 	a.refresh()
+}
+
+func (a *nativeApp) pinnedFallback(id string) string {
+	if a.prefs.Fallbacks == nil {
+		return ""
+	}
+	return strings.TrimSpace(a.prefs.Fallbacks[id])
+}
+
+func (a *nativeApp) saveFallback(neteaseID, fallbackID string) {
+	neteaseID = strings.TrimSpace(neteaseID)
+	fallbackID = strings.TrimSpace(fallbackID)
+	if neteaseID == "" {
+		return
+	}
+	if fallbackID == "" {
+		if a.prefs.Fallbacks != nil {
+			delete(a.prefs.Fallbacks, neteaseID)
+			_ = a.save()
+		}
+		return
+	}
+	if a.prefs.Fallbacks == nil {
+		a.prefs.Fallbacks = map[string]string{}
+	}
+	if a.prefs.Fallbacks[neteaseID] == fallbackID {
+		return
+	}
+	if len(a.prefs.Fallbacks) >= 100 {
+		for k := range a.prefs.Fallbacks {
+			delete(a.prefs.Fallbacks, k)
+			break
+		}
+	}
+	a.prefs.Fallbacks[neteaseID] = fallbackID
+	_ = a.save()
+}
+
+func (a *nativeApp) resolveWithFallback(id string, provider source.AudioSource, rawID string, track nativeTrack, pinned string) (source.Stream, string, error) {
+	target := source.Track{
+		ID:      id,
+		Title:   track.Title,
+		Artist:  track.Artist,
+		Seconds: track.Seconds,
+		Source:  provider.Key(),
+	}
+	if provider.Key() == "netease" && pinned != "" && a.sources != nil {
+		if fb, matched, ok := a.sources.ResolveFallback(a.ctx, target, "netease", pinned); ok {
+			return fb, matched.ID, nil
+		}
+	}
+	st, err := provider.Resolve(a.ctx, rawID)
+	if provider.Key() == "netease" && a.sources != nil && (err != nil || st.URL == "" || st.Trial) {
+		if fb, matched, ok := a.sources.ResolveFallback(a.ctx, target, "netease", ""); ok {
+			return fb, matched.ID, nil
+		}
+	}
+	return st, "", err
+}
+
+func (a *nativeApp) loadFallbackCandidates(id string) {
+	t, ok := a.track(id)
+	if !ok || a.sources == nil {
+		return
+	}
+	a.fallbackEpoch++
+	epoch := a.fallbackEpoch
+	a.fallbackFor = id
+	a.fallbackBusy = true
+	a.fallbackRows = nil
+	pinned := a.pinnedFallback(id)
+	a.refresh()
+	target := source.Track{
+		ID:      id,
+		Title:   t.Title,
+		Artist:  t.Artist,
+		Seconds: t.Seconds,
+		Source:  "netease",
+	}
+	go func() {
+		cands := a.sources.MatchFallback(a.ctx, target, "netease", 5)
+		a.cx.Post(func() {
+			if epoch != a.fallbackEpoch || a.fallbackFor != id {
+				return
+			}
+			a.fallbackBusy = false
+			rows := make([]nativeRow, 0, len(cands)+2)
+			for _, c := range cands {
+				meta := []string{c.SourceLabel}
+				if strings.TrimSpace(c.Artist) != "" {
+					meta = append(meta, c.Artist)
+				}
+				if c.Seconds > 0 {
+					meta = append(meta, fmt.Sprintf("%d:%02d", c.Seconds/60, c.Seconds%60))
+				}
+				r := rowFor(c.ID, c.Title, strings.Join(meta, " · "), "fallback-use")
+				r.On = c.ID == pinned
+				rows = append(rows, r)
+			}
+			if pinned != "" {
+				rows = append(rows, rowFor(id, "恢复网易云原音源", "取消固定的替代音源并清除缓存", "fallback-clear"))
+			}
+			a.fallbackRows = rows
+			a.refresh()
+		})
+	}()
+}
+
+func (a *nativeApp) applyFallback(neteaseID, fallbackID string) {
+	if neteaseID == "" {
+		return
+	}
+	a.saveFallback(neteaseID, fallbackID)
+	delete(a.remoteURL, neteaseID)
+	if a.cache != nil {
+		_ = a.cache.Delete(neteaseID)
+	}
+	a.sheet = ""
+	a.fallbackFor = ""
+	a.fallbackBusy = false
+	a.fallbackRows = nil
+	if fallbackID == "" {
+		a.inform("已恢复网易云原音源", nil, nil)
+		a.refresh()
+		return
+	}
+	a.play(neteaseID)
 }
 
 func (a *nativeApp) playRemoteTrack(id string, openPlayer bool, advanceDir int) {
@@ -294,34 +468,50 @@ func (a *nativeApp) playRemoteTrack(id string, openPlayer bool, advanceDir int) 
 		return
 	}
 	if a.tryPlayCached(id, provider, rawID, openPlayer) {
+		a.loadingPlay = false
 		return
 	}
 
 	a.playEpoch++
 	epoch := a.playEpoch
+	trackMeta, _ := a.track(id)
+	pinned := a.pinnedFallback(id)
 	a.problem = ""
-	a.notice = "正在获取" + provider.Label() + "音源…"
+	a.loadingPlay = true
+	if srcKey == "netease" && (pinned != "" || trackMeta.VIP) {
+		a.notice = "正在匹配完整版音源…"
+	} else {
+		a.notice = "正在获取" + provider.Label() + "音源…"
+	}
+	a.updatePlayer("")
 	a.refresh()
 	go func() {
-		st, err := provider.Resolve(a.ctx, rawID)
+		st, matchedID, err := a.resolveWithFallback(id, provider, rawID, trackMeta, pinned)
 		a.cx.Post(func() {
 			if epoch != a.playEpoch {
 				return
 			}
+			a.loadingPlay = false
 			a.notice = ""
 			if err != nil || st.URL == "" {
-				msg := "暂时无法获取该" + provider.Label() + "音频流"
-				if t, found := a.track(id); found && t.VIP && srcKey == "netease" {
-					msg = "该曲目为网易云 VIP 专享，当前账号暂无播放权限"
-				} else if err != nil {
-					msg = err.Error()
+				fallbackMsg := "暂时无法获取该" + provider.Label() + "音频流"
+				msg := friendlyError(err, fallbackMsg)
+				if err == nil && st.URL == "" {
+					msg = fallbackMsg
+				}
+				if t, found := a.track(id); found && t.VIP && srcKey == "netease" && msg == fallbackMsg {
+					msg = "该曲目为网易云 VIP 专享，未匹配到可用替代音源"
 				}
 				a.fail(msg)
-				if advanceDir != 0 {
+				if advanceDir != 0 || a.route == "player" || a.current == id {
+					a.playErr = msg
 					a.p.set(false)
-					a.updatePlayer(msg)
 				}
+				a.updatePlayer("")
 				return
+			}
+			if matchedID != "" && matchedID != pinned {
+				a.saveFallback(id, matchedID)
 			}
 			ttl := st.TTL
 			if ttl <= 0 {
@@ -373,6 +563,7 @@ func (a *nativeApp) finishRemotePlay(id string, provider source.AudioSource, raw
 	a.remoteURL[id] = cachedNeteaseStream{
 		url:     st.URL,
 		ext:     st.Ext,
+		quality: st.Quality,
 		headers: st.Headers,
 		trial:   st.Trial,
 		expires: time.Now().Add(ttl),
@@ -457,12 +648,17 @@ func (a *nativeApp) prefetchTrack(id string) {
 		return
 	}
 	a.prefetchInFlight[id] = true
+	trackMeta, _ := a.track(id)
+	pinned := a.pinnedFallback(id)
 	go func() {
-		st, err := provider.Resolve(a.ctx, rawID)
+		st, matchedID, err := a.resolveWithFallback(id, provider, rawID, trackMeta, pinned)
 		a.cx.Post(func() {
 			delete(a.prefetchInFlight, id)
 			if err != nil || st.URL == "" {
 				return
+			}
+			if matchedID != "" && matchedID != pinned {
+				a.saveFallback(id, matchedID)
 			}
 			ttl := st.TTL
 			if ttl <= 0 {
@@ -471,6 +667,7 @@ func (a *nativeApp) prefetchTrack(id string) {
 			a.remoteURL[id] = cachedNeteaseStream{
 				url:     st.URL,
 				ext:     st.Ext,
+				quality: st.Quality,
 				headers: st.Headers,
 				trial:   st.Trial,
 				expires: time.Now().Add(ttl),
@@ -498,17 +695,27 @@ func (a *nativeApp) ensureLyrics(id string, provider source.AudioSource, rawID s
 	if _, exists := a.remoteLyrics[id]; exists {
 		return
 	}
+	if a.lyricsLoading[id] {
+		return
+	}
+	a.lyricsLoading[id] = true
+	if a.current == id {
+		a.updatePlayer("")
+	}
 	go func() {
 		lines, err := lp.Lyrics(a.ctx, rawID)
-		if err != nil {
-			return
-		}
-		out := make([]nativeLyric, 0, len(lines))
-		for _, l := range lines {
-			out = append(out, nativeLyric{Time: l.Time, Text: l.Text})
+		var out []nativeLyric
+		if err == nil {
+			out = make([]nativeLyric, 0, len(lines))
+			for _, l := range lines {
+				out = append(out, nativeLyric{Time: l.Time, Text: l.Text})
+			}
 		}
 		a.cx.Post(func() {
-			a.remoteLyrics[id] = out
+			delete(a.lyricsLoading, id)
+			if err == nil {
+				a.remoteLyrics[id] = out
+			}
 			if a.current == id {
 				a.updatePlayer("")
 			}

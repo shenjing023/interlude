@@ -61,7 +61,7 @@ func TestSearchAndAudioURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AudioURL failed: %v", err)
 	}
-	if st.URL != "https://cdn.example/audio.m4a" || st.Ext != "m4a" || st.Duration != 243 {
+	if st.URL != "https://cdn.example/audio.webm" || st.Ext != "webm" || st.Quality != "Opus 160k" || st.Duration != 243 {
 		t.Fatalf("unexpected stream: %+v", st)
 	}
 }

@@ -1,7 +1,7 @@
 name: 间奏
 id: com.shenjing023.interlude.native
-version: 0.8.11
-build_number: 33
+version: 1.0.0
+build_number: 46
 icon:
   png: assets/Icon.png
 launch_screen:
@@ -11,13 +11,13 @@ android:
   loopback_cleartext: true
 mobile:
   exclude_resources:
-    # The approved serif font is bundled by the compiled TSX import.
+    # System fonts are used; keep sun-ink.woff out of mobile assets.
     - fonts/sun-ink.woff
 dev:
   target: android
 build:
   targets: [android_arm64]
-  release_tags:
+  tags:
     - nsgo_noselectionformat
     - nsgo_notailwind
     - nsgo_nocustomcursor
@@ -30,6 +30,7 @@ build:
     - nsgo_nospeak
     - nsgo_nowebview
     - nsgo_noglass
+    - nsgo_noupdates
 plugins:
   github.com/nsgo-dev/nsgo-tsx/cmd/nsgo-tsx:
     status_bar:

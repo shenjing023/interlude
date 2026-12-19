@@ -56,17 +56,41 @@ func (a NetEaseAdapter) Search(ctx context.Context, query string, limit int) ([]
 	return out, nil
 }
 
+func neteaseQualityLabel(level, ext string) string {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "jymaster":
+		return "母带"
+	case "jyeffect", "sky":
+		return "环绕"
+	case "hires":
+		return "Hi-Res"
+	case "lossless":
+		return "SQ 无损"
+	case "exhigh":
+		return "HQ 320k"
+	case "higher":
+		return "192k"
+	case "standard":
+		return "标准"
+	}
+	if strings.EqualFold(strings.TrimSpace(ext), "flac") {
+		return "无损"
+	}
+	return ""
+}
+
 func (a NetEaseAdapter) Resolve(ctx context.Context, rawID string) (Stream, error) {
 	if a.Client == nil {
 		return Stream{}, errors.New("网易云客户端未初始化")
 	}
-	st, err := a.Client.SongURL(ctx, a.session(), rawID, "exhigh")
+	st, err := a.Client.SongURL(ctx, a.session(), rawID, "jymaster")
 	if err != nil {
 		return Stream{}, err
 	}
 	return Stream{
 		URL:      st.URL,
 		Ext:      st.Type,
+		Quality:  neteaseQualityLabel(st.Level, st.Type),
 		Duration: st.Duration,
 		TTL:      15 * time.Minute,
 		Trial:    st.Trial,
@@ -131,6 +155,7 @@ func (a BilibiliAdapter) Resolve(ctx context.Context, rawID string) (Stream, err
 	return Stream{
 		URL:      st.URL,
 		Ext:      st.Ext,
+		Quality:  st.Quality,
 		Headers:  st.Headers,
 		Duration: st.Duration,
 		TTL:      45 * time.Minute,
@@ -180,6 +205,7 @@ func (a YouTubeAdapter) Resolve(ctx context.Context, rawID string) (Stream, erro
 	return Stream{
 		URL:      st.URL,
 		Ext:      st.Ext,
+		Quality:  st.Quality,
 		Headers:  st.Headers,
 		Duration: st.Duration,
 		TTL:      30 * time.Minute,

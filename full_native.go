@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"math"
 	"math/rand/v2"
@@ -23,8 +22,6 @@ import (
 	"github.com/shenjing023/interlude/internal/youtube"
 )
 
-//go:embed nativeui/*.tsx nativeui/*.ts nativeui/components/*.tsx nativeui/player/*.tsx resources/fonts/sun-ink.woff nsgo.yaml
-var uiSource embed.FS
 
 var (
 	fullUI  = compiler.App(uiSource, "nativeui/FullApp.tsx")
@@ -78,7 +75,8 @@ type nativeLyric struct {
 type nativePlayback struct {
 	Track              nativeTrack
 	Position, Duration float64
-	Playing            bool
+	Playing, Loading   bool
+	LyricsLoading      bool
 	PlayMode           string
 	Lyrics             []nativeLyric
 	Problem            string
@@ -89,13 +87,14 @@ type nativePrefs struct {
 	Likes         []string
 	Saved         []nativeTrack
 	SearchHistory []string
+	Fallbacks     map[string]string `json:"fallbacks,omitempty"`
 }
 type nativeApp struct {
 	cx                                   *core.Scope
 	p                                    *controller
 	screen                               *core.Signal[*nativeScreen]
 	player                               *core.Signal[*nativePlayback]
-	path, route, theme                   string
+	path, sessionPath, route, theme      string
 	nav                                  []nativeLocation
 	message                              *feedback
 	pending                              *pendingFavorite
@@ -109,7 +108,17 @@ type nativeApp struct {
 	problem, notice, handle              string
 	sheet                                string
 	playErr, retriedTrackID              string
+	loadingPlay, wasPlaying              bool
+	resumeTrackID                        string
+	resumePos                            time.Duration
+	lastSessionSave                      time.Time
+	lastSavedTrack                       string
+	lastSavedPosSec                      float64
 	searchEpoch, accountEpoch, playEpoch uint64
+	fallbackEpoch                        uint64
+	fallbackFor                          string
+	fallbackBusy                         bool
+	fallbackRows                         []nativeRow
 	searchRows                           []nativeTrack
 	searchPending                        int
 	searchErrs                           []string
@@ -129,6 +138,7 @@ type nativeApp struct {
 	remotePages                          map[string][]string
 	remoteURL                            map[string]cachedNeteaseStream
 	remoteLyrics                         map[string][]nativeLyric
+	lyricsLoading                        map[string]bool
 	sources                              *source.Registry
 	ncm                                  *netease.Client
 	bili                                 *bilibili.Client
@@ -154,7 +164,7 @@ func fullRoot(cx *core.Scope) core.Node {
 	return node
 }
 func newNativeApp(cx *core.Scope) *nativeApp {
-	a := &nativeApp{cx: cx, route: "home", filter: "all", likedSet: map[string]struct{}{}, savedMap: map[string]nativeTrack{}, searchCache: map[string]cachedSearchResult{}, accountCache: map[string]time.Time{}, prefetchInFlight: map[string]bool{}, remoteTrack: map[string]nativeTrack{}, remoteMix: map[string]nativeCollection{}, remotePages: map[string][]string{}, remoteURL: map[string]cachedNeteaseStream{}, remoteLyrics: map[string][]nativeLyric{}, ncm: netease.NewClient(), bili: bilibili.NewClient(), yt: youtube.NewClient()}
+	a := &nativeApp{cx: cx, route: "home", filter: "all", likedSet: map[string]struct{}{}, savedMap: map[string]nativeTrack{}, searchCache: map[string]cachedSearchResult{}, accountCache: map[string]time.Time{}, prefetchInFlight: map[string]bool{}, remoteTrack: map[string]nativeTrack{}, remoteMix: map[string]nativeCollection{}, remotePages: map[string][]string{}, remoteURL: map[string]cachedNeteaseStream{}, remoteLyrics: map[string][]nativeLyric{}, lyricsLoading: map[string]bool{}, ncm: netease.NewClient(), bili: bilibili.NewClient(), yt: youtube.NewClient()}
 	a.sources = source.NewRegistry(
 		source.NetEaseAdapter{Client: a.ncm, Session: func() netease.Session { return a.ncmSession }},
 		source.BilibiliAdapter{Client: a.bili},
@@ -167,6 +177,7 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	dir := cx.DataDir()
 	if dir != "" {
 		a.path = filepath.Join(dir, "native-interlude.json")
+		a.sessionPath = filepath.Join(dir, "playback-session.json")
 		saved, _ = state.Read(a.path)
 		if len(saved.Prefs) > 0 {
 			_ = json.Unmarshal(saved.Prefs, &a.prefs)
@@ -178,6 +189,7 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	a.theme = "sun"
 	a.save()
 	a.p = &controller{cx: cx, onState: a.updatePlayer, nativeAdvance: a.advance}
+	a.restoreSession()
 	cx.SetAppearance(core.AppearanceDark)
 	cx.SetStatusBar(core.StatusBarSetting{Foreground: core.StatusBarLight})
 	// Suppress native platform scrollbars globally across every Scroll/List view
@@ -187,6 +199,7 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 		if a.prefetchTimer != nil {
 			a.prefetchTimer.Stop()
 		}
+		a.saveSession(true)
 		a.closeEdits()
 		a.cancel()
 		a.p.closePlayer()
@@ -201,6 +214,7 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	})
 	a.loadNeteaseSession()
 	a.resumeAuth()
+	a.updatePlayer("")
 	a.refresh()
 	return a
 }
@@ -397,8 +411,14 @@ func (a *nativeApp) assign(id, source string, play, record bool) bool {
 		a.retriedTrackID = ""
 	}
 	if id != a.current || a.p.nativeItem == nil || a.p.nativeItem.uri != uri {
+		startPos := time.Duration(0)
+		if id == a.resumeTrackID && a.resumePos > 0 {
+			startPos = a.resumePos
+		}
+		a.resumeTrackID = ""
+		a.resumePos = 0
 		a.p.closePlayer()
-		a.p.position = 0
+		a.p.position = startPos
 		a.p.nativeItem = &playbackItem{uri: uri, title: t.Title, artist: t.Artist, album: "间奏", ext: ext, headers: headers, duration: time.Duration(t.Seconds) * time.Second}
 	}
 	a.playErr = ""
@@ -406,6 +426,7 @@ func (a *nativeApp) assign(id, source string, play, record bool) bool {
 	a.p.set(play)
 	a.p.publish()
 	a.updatePlayer("")
+	a.saveSession(true)
 	return true
 }
 func (a *nativeApp) updatePlayer(problem string) {
@@ -423,11 +444,29 @@ func (a *nativeApp) updatePlayer(problem string) {
 		a.retriedTrackID = ""
 	}
 	t, _ := a.track(a.current)
+	if q := a.remoteURL[a.current].quality; q != "" && !strings.Contains(t.Note, q) {
+		if t.Note != "" {
+			t.Note = t.Note + " · " + q
+		} else {
+			t.Note = q
+		}
+	}
 	var lyrics []nativeLyric
 	if strings.HasPrefix(a.current, "r:netease:") {
 		lyrics = a.remoteLyrics[a.current]
 	}
-	a.player.Set(&nativePlayback{Track: t, Position: a.p.position.Seconds(), Duration: a.p.activeDuration().Seconds(), Playing: a.p.playing, PlayMode: a.playMode(), Lyrics: lyrics, Problem: a.playErr})
+	loading := a.loadingPlay || (a.p.playing && a.p.buffering)
+	dur := a.p.activeDuration().Seconds()
+	if dur <= 0 && t.Seconds > 0 {
+		dur = float64(t.Seconds)
+	}
+	a.player.Set(&nativePlayback{Track: t, Position: a.p.position.Seconds(), Duration: dur, Playing: a.p.playing, Loading: loading, LyricsLoading: a.lyricsLoading[a.current], PlayMode: a.playMode(), Lyrics: lyrics, Problem: a.playErr})
+	if a.wasPlaying && !a.p.playing {
+		a.saveSession(true)
+	} else if a.p.playing && a.current != "" {
+		a.saveSession(false)
+	}
+	a.wasPlaying = a.p.playing
 }
 func (a *nativeApp) playMode() string {
 	switch a.prefs.PlayMode {
@@ -512,14 +551,19 @@ func (a *nativeApp) queueIsLikes() bool {
 func (a *nativeApp) clearPlayContext() {
 	a.playCtxTitle = ""
 	a.playCtxIDs = nil
+	a.saveSession(true)
 }
 func (a *nativeApp) setPlayContext(title string, ids []string) {
 	a.playCtxTitle = strings.TrimSpace(title)
 	a.playCtxIDs = slices.Clone(ids)
+	a.saveSession(true)
 }
 func (a *nativeApp) canPlay(id string) bool {
 	if a.sourceFor(id) == "" {
 		return false
+	}
+	if a.pinnedFallback(id) != "" {
+		return true
 	}
 	if t, ok := a.track(id); ok && !t.Playable {
 		return false
@@ -591,8 +635,8 @@ func (a *nativeApp) play(id string) {
 	if !ok {
 		return
 	}
-	if !t.Playable {
-		a.inform("该曲目暂无网易云版权，无法播放", nil, nil)
+	if !t.Playable && a.pinnedFallback(id) == "" {
+		a.inform("该曲目暂无网易云版权，可在「更多」中切换替代音源", nil, nil)
 		return
 	}
 	switch a.route {
@@ -605,6 +649,10 @@ func (a *nativeApp) play(id string) {
 	case "likes", "search", "result":
 		a.clearPlayContext()
 	}
+	if id != a.current {
+		a.resumeTrackID = ""
+		a.resumePos = 0
+	}
 	a.selected = id
 	if a.sourceFor(id) != "" {
 		a.playRemoteTrack(id, true, 0)
@@ -616,7 +664,26 @@ func (a *nativeApp) seek(f float64) {
 	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > 1 {
 		return
 	}
-	a.p.media(core.MediaCommand{Kind: core.MediaSeek, Position: time.Duration(f * float64(a.p.activeDuration()))})
+	dur := a.p.activeDuration()
+	if dur <= 0 && a.current != "" {
+		if t, ok := a.track(a.current); ok && t.Seconds > 0 {
+			dur = time.Duration(t.Seconds) * time.Second
+		}
+	}
+	if dur <= 0 {
+		return
+	}
+	pos := time.Duration(f * float64(dur))
+	if a.p.nativeItem == nil && a.current != "" {
+		a.p.position = pos
+		a.resumeTrackID = a.current
+		a.resumePos = pos
+		a.updatePlayer("")
+		a.saveSession(true)
+		return
+	}
+	a.p.media(core.MediaCommand{Kind: core.MediaSeek, Position: pos})
+	a.saveSession(true)
 }
 
 func init() {

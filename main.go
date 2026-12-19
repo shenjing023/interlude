@@ -23,10 +23,10 @@ type controller struct {
 	nativeAdvance    func(dir int, play, ended bool)
 	player           *audio.Player
 	streamInput      *stream.Input
-	position         time.Duration
-	lastEvent        time.Time
-	playing, session bool
-	gen              uint64
+	position                   time.Duration
+	lastEvent                  time.Time
+	playing, session, buffering bool
+	gen                        uint64
 }
 
 func (p *controller) ensure() {
@@ -56,6 +56,7 @@ func (p *controller) ensure() {
 			log.Printf("stream proxy open failed: %v", err)
 		}
 	}
+	p.buffering = p.streamInput != nil || strings.HasPrefix(item.uri, "http")
 	p.player = audio.NewPlayer(p.cx, src, audio.PlayerOptions{
 		OnLoad: func(duration time.Duration) {
 			if active == p.gen && p.nativeItem != nil && duration > 0 {
@@ -71,6 +72,11 @@ func (p *controller) ensure() {
 				return
 			}
 			p.position = pos
+			if p.buffering && pos > 0 {
+				p.buffering = false
+				p.notify("")
+				return
+			}
 			if time.Since(p.lastEvent) > 180*time.Millisecond {
 				p.notify("")
 			}
@@ -80,6 +86,7 @@ func (p *controller) ensure() {
 				return
 			}
 			p.playing = false
+			p.buffering = false
 			p.publish()
 			p.notify("")
 		},
@@ -105,6 +112,7 @@ func (p *controller) failed(err error) {
 		return
 	}
 	p.playing = false
+	p.buffering = false
 	log.Printf("native playback failed: %T", err)
 	p.publish()
 	p.notify("media unavailable")
@@ -121,6 +129,7 @@ func (p *controller) closePlayer() {
 		p.streamInput = nil
 	}
 	p.playing = false
+	p.buffering = false
 }
 
 func (p *controller) set(v bool) {
@@ -146,6 +155,7 @@ func (p *controller) set(v bool) {
 			p.player.Pause()
 		}
 		p.playing = false
+		p.buffering = false
 		p.publish()
 	}
 }

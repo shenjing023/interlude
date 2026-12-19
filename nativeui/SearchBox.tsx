@@ -6,7 +6,6 @@ import type { nativeScreen } from "interlude/full";
 import { Btn, Caption, Note, Track } from "./LibraryUI";
 import { ash, dark, paper, row } from "./tokens";
 import { Icon } from "./icons";
-import inkFamily from "../resources/fonts/sun-ink.woff";
 
 const sourceTabs = [
  { key: "all", label: "全部" },
@@ -60,7 +59,7 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
     contentStyle={{paddingHorizontal:20,paddingTop:14,paddingBottom:16}}
     header={()=><View style={{gap:10,paddingBottom:4}}>
      <View style={{paddingBottom:4}}>
-      <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:30,letterSpacing:.4}}>搜索</Text>
+      <Text testID="page-title" role="header" style={{color:"#F2F0E8",fontSize:30,fontWeight:"600",letterSpacing:.4}}>搜索</Text>
      </View>
      {!!screen().problem&&<Note text={screen().problem} kind="error"/>}
      {!!screen().notice&&<Note text={screen().notice}/>}
@@ -73,7 +72,7 @@ export function SearchBox(p:{screen:nativeScreen;accent:string}){
   ):(
    <Scroll testID="page-scroll" style={{flex:1}} contentStyle={{paddingHorizontal:20,paddingTop:14,paddingBottom:16,gap:12}}>
     <View style={{paddingBottom:4}}>
-     <Text testID="page-title" role="header" style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:30,letterSpacing:.4}}>搜索</Text>
+     <Text testID="page-title" role="header" style={{color:"#F2F0E8",fontSize:30,fontWeight:"600",letterSpacing:.4}}>搜索</Text>
     </View>
 
     {(!same()||screen().route==="search")&&<View style={{gap:12,paddingTop:8}}>

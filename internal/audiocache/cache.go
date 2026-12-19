@@ -251,6 +251,24 @@ func (c *Cache) Stats() (count int, totalBytes int64) {
 	return count, totalBytes
 }
 
+// Delete removes a single cached audio file by key from disk and the LRU index.
+func (c *Cache) Delete(key string) error {
+	if c == nil || c.dir == "" || key == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok {
+		return nil
+	}
+	if e.File != "" {
+		_ = os.Remove(filepath.Join(c.dir, e.File))
+	}
+	delete(c.entries, key)
+	return c.saveIndexLocked()
+}
+
 // Clear removes all cached audio files and resets the LRU index.
 func (c *Cache) Clear() error {
 	if c == nil || c.dir == "" {

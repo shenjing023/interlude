@@ -3,14 +3,14 @@ import { action } from "interlude/full";
 import type { nativeTrack, nativeRow, nativeScreen } from "interlude/full";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
-import inkFamily from "../resources/fonts/sun-ink.woff";
+import logoMark from "../assets/LogoMark.png";
 import { paintHorizonMist, singleTheme } from "./themes";
 import { ash, card, dark, edge, formatTime, hairline, paper, row } from "./tokens";
 export { ash, card, dark, edge, hairline, paper, row, tint } from "./tokens";
 export function Btn(p:{id?:string;label:string;run:()=>void;strong?:boolean;on?:boolean;shade?:string;flat?:boolean}){
  const pick=()=>p.shade||singleTheme.accent;
  return <View testID={p.id} role="button" accessible={true} focusable={true} accessibilityLabel={p.label} onPress={p.run}
-   accessibilityState={p.on===undefined?undefined:{selected:!!p.on}} pressedStyle={{opacity:.72}} focusVisibleStyle={{borderColor:pick(),borderWidth:1}}
+   accessibilityState={p.on===undefined?undefined:{selected:!!p.on}} pressedStyle={{opacity:.78,transform:[{scale:.96}]}} focusVisibleStyle={{borderColor:pick(),borderWidth:1}}
    style={{paddingHorizontal:p.strong?18:p.flat?10:15,minHeight:p.flat?38:44,backgroundColor:p.strong?pick():p.flat?"transparent":p.on?"rgba(123,181,183,0.16)":card,
     borderColor:p.on?pick():p.flat||p.strong?"transparent":edge,borderWidth:1,borderRadius:p.strong?22:14,justifyContent:"center",alignItems:"center"}}>
     <Text style={{color:p.strong?dark:p.on||p.flat?pick():paper,fontSize:p.flat?13.5:14,fontWeight:p.strong?"700":"600",letterSpacing:.3}}>{p.label}</Text>
@@ -67,7 +67,7 @@ export function PlaylistCard(p:{data:nativeRow;accent:string}){
  const d=()=>p.data;
  return <View testID={"row-"+(d().id||"")} role="button" accessible={true} focusable={true}
   accessibilityLabel={[d().label,d().badge?"播放 "+d().badge:"",d().note].filter(Boolean).join("，")}
-  onPress={()=>action(d().action||"list",d().id||"")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent,borderRadius:12}}
+  onPress={()=>action(d().action||"list",d().id||"")} pressedStyle={{opacity:.82,transform:[{scale:.96}]}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent,borderRadius:12}}
   style={{flex:1,gap:7}}>
   <View style={{width:"100%",aspectRatio:1,borderRadius:12,overflow:"hidden",backgroundColor:card,borderWidth:1,borderColor:edge,alignItems:"center",justifyContent:"center"}}>
    {d().cover?<Image src={d().cover} fadeDuration={180} style={{position:"absolute",top:0,left:0,right:0,bottom:0,objectFit:"cover"}}/>:
@@ -150,19 +150,19 @@ export function Hero(p:{countNote?:string;accent:string;leftHand?:boolean}){
     c.fillRect(0,0,b.width,b.height);
   }}/>
   <View testID="home-hero" role="button" accessible={true} focusable={true}
-   onPress={()=>action("nav","likes")} accessibilityLabel={["打开我喜欢的音乐",p.countNote].filter(Boolean).join("，")} pressedStyle={{opacity:.78}}
+   onPress={()=>action("nav","likes")} accessibilityLabel={["打开我喜欢的音乐",p.countNote].filter(Boolean).join("，")} pressedStyle={{opacity:.84,transform:[{scale:.985}]}}
    focusVisibleStyle={{borderWidth:2,borderColor:p.accent}} style={{flex:1,justifyContent:"flex-end",alignItems:p.leftHand?"flex-end":"flex-start",padding:20,paddingLeft:p.leftHand?82:20,paddingRight:p.leftHand?20:82,gap:8}}>
    <View style={{paddingHorizontal:10,paddingVertical:4,borderRadius:999,backgroundColor:"rgba(11,13,15,0.52)",borderWidth:1,borderColor:"rgba(255,255,255,0.12)"}}>
     <Text style={{color:p.accent,letterSpacing:1.4,fontSize:10.5,fontWeight:"600",fontFamily:"monospace"}}>{p.countNote?"FAVORITES · "+p.countNote:"FAVORITES"}</Text>
    </View>
    <View style={{gap:4,alignItems:p.leftHand?"flex-end":"flex-start"}}>
-    <Text style={{fontFamily:inkFamily,color:"#F2F0E8",fontSize:32,letterSpacing:.5,numberOfLines:1}}>我喜欢的音乐</Text>
+    <Text style={{color:"#F2F0E8",fontSize:32,fontWeight:"600",letterSpacing:.5,numberOfLines:1}}>我喜欢的音乐</Text>
    </View>
   </View>
   <View testID="hero-play" role="button" focusable={true} accessible={true} accessibilityLabel="播放我喜欢的音乐"
-   onPress={()=>action("play-likes","")} pressedStyle={{opacity:.76}} focusVisibleStyle={{borderWidth:2,borderColor:p.accent}}
-   style={{position:"absolute",bottom:20,...(p.leftHand?{left:18}:{right:18}),width:52,height:52,borderRadius:26,backgroundColor:"#F2F0E8",justifyContent:"center",alignItems:"center"}}>
-   <Icon glyph="power" size={23} tint={dark}/>
+   onPress={()=>action("play-likes","")} pressedStyle={{opacity:.82,transform:[{scale:.9}]}} focusVisibleStyle={{borderWidth:2,borderColor:p.accent}}
+   style={{position:"absolute",bottom:18,...(p.leftHand?{left:16}:{right:16}),width:56,height:56,justifyContent:"center",alignItems:"center"}}>
+   <Image src={logoMark} style={{width:56,height:56,objectFit:"contain"}}/>
   </View>
  </View>;
 }
@@ -175,7 +175,7 @@ export function Home(p:{s:nativeScreen;accent:string}){
   <Caption label="探索" end={p.s.auth==="connected"?"网易云已登录":"未登录"}/>
   <View style={{...row,gap:10,alignItems:"stretch"}}>
    {rows().slice(1,4).map((d)=><View testID={"row-"+d.id} role="button" focusable={true} accessible={true}
-     accessibilityLabel={[d.label,d.note].filter(Boolean).join("，")} onPress={()=>action(d.action||"",d.id||"")} pressedStyle={{opacity:.75}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}
+     accessibilityLabel={[d.label,d.note].filter(Boolean).join("，")} onPress={()=>action(d.action||"",d.id||"")} pressedStyle={{opacity:.82,transform:[{scale:.96}]}} focusVisibleStyle={{borderWidth:1,borderColor:p.accent}}
      style={{flex:1,backgroundColor:card,borderWidth:1,borderColor:edge,borderRadius:18,minHeight:108,padding:13,justifyContent:"space-between",gap:10}}>
      <View style={{width:34,height:34,borderRadius:11,backgroundColor:"rgba(255,255,255,0.05)",alignItems:"center",justifyContent:"center"}}>
       <Icon glyph={discoverGlyph(d.id)} size={18} tint={p.accent}/>

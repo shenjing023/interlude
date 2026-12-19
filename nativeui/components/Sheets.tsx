@@ -1,4 +1,5 @@
 import { Canvas, List, Scroll, Text, View, safeAreaInsets, untracked } from "nsgo";
+import type { AnimatedValue } from "nsgo";
 import { action } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
 import { Btn, Note, Row, Track } from "../LibraryUI";
@@ -36,11 +37,12 @@ function SheetHandle() {
   );
 }
 
-function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; progress: number }) {
+function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; anim: AnimatedValue }) {
   const insets = safeAreaInsets();
   const tracks = () => p.s.queueTracks || [];
   const initialIdx = untracked(() => Math.max(0, tracks().findIndex((t) => t.id === p.s.current)));
-  const lift = () => Math.round((1 - p.progress) * 48);
+  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [64, 0], extrapolate: "clamp" });
+  const opacity = p.anim.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
 
   return (
     <View
@@ -49,8 +51,8 @@ function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; 
         ...sheetChrome,
         height: "62%",
         maxHeight: 540,
-        marginBottom: -lift(),
-        opacity: Math.min(1, p.progress * 1.35),
+        opacity,
+        transform: [{ translateY }],
         paddingBottom: Math.max(16, insets().bottom + 8),
       }}
     >
@@ -98,11 +100,12 @@ function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; 
   );
 }
 
-function SongSheetContent(p: { s: nativeScreen; accent: string; open: boolean; progress: number }) {
+function SongSheetContent(p: { s: nativeScreen; accent: string; open: boolean; anim: AnimatedValue }) {
   const insets = safeAreaInsets();
   const t = () => p.s.sheetTrack;
   const rows = () => p.s.sheetRows || [];
-  const lift = () => Math.round((1 - p.progress) * 24);
+  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [44, 0], extrapolate: "clamp" });
+  const opacity = p.anim.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
 
   return (
     <View
@@ -110,8 +113,8 @@ function SongSheetContent(p: { s: nativeScreen; accent: string; open: boolean; p
       style={{
         ...sheetChrome,
         maxHeight: "76%",
-        marginBottom: -lift(),
-        opacity: Math.min(1, p.progress * 1.35),
+        opacity,
+        transform: [{ translateY }],
         paddingBottom: Math.max(18, insets().bottom + 10),
       }}
     >
@@ -151,14 +154,15 @@ function SongSheetContent(p: { s: nativeScreen; accent: string; open: boolean; p
   );
 }
 
-function LoginSheetContent(p: { s: nativeScreen; accent: string; open: boolean; progress: number }) {
+function LoginSheetContent(p: { s: nativeScreen; accent: string; open: boolean; anim: AnimatedValue }) {
   const insets = safeAreaInsets();
   const s = () => p.s;
   const stage = () => s().auth || "";
   const done = () => stage() === "connected";
   const waiting = () => ["waiting", "scanned"].includes(stage());
   const expired = () => stage() === "expired";
-  const lift = () => Math.round((1 - p.progress) * 24);
+  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [44, 0], extrapolate: "clamp" });
+  const opacity = p.anim.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
 
   return (
     <View
@@ -166,8 +170,8 @@ function LoginSheetContent(p: { s: nativeScreen; accent: string; open: boolean; 
       style={{
         ...sheetChrome,
         maxHeight: "82%",
-        marginBottom: -lift(),
-        opacity: Math.min(1, p.progress * 1.35),
+        opacity,
+        transform: [{ translateY }],
         paddingBottom: Math.max(20, insets().bottom + 12),
       }}
     >
@@ -244,9 +248,10 @@ function LoginSheetContent(p: { s: nativeScreen; accent: string; open: boolean; 
   );
 }
 
-export function SheetOverlay(p: { s: nativeScreen; kind: string; accent: string; progress: number; open: boolean }) {
+export function SheetOverlay(p: { s: nativeScreen; kind: string; accent: string; anim: AnimatedValue; open: boolean }) {
   const backdropID = () => (p.open ? p.kind + "-backdrop" : undefined);
   const dismiss = () => action(p.kind === "queue" ? "close-queue" : "close-sheet", "");
+  const backdropOpacity = p.anim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" });
 
   return (
     <View
@@ -273,12 +278,12 @@ export function SheetOverlay(p: { s: nativeScreen; kind: string; accent: string;
           right: 0,
           bottom: 0,
           backgroundColor: "rgba(5,7,9,0.64)",
-          opacity: p.progress,
+          opacity: backdropOpacity,
         }}
       />
-      {p.kind === "queue" && <QueueSheetContent s={p.s} accent={p.accent} open={p.open} progress={p.progress} />}
-      {p.kind === "song" && <SongSheetContent s={p.s} accent={p.accent} open={p.open} progress={p.progress} />}
-      {p.kind === "login" && <LoginSheetContent s={p.s} accent={p.accent} open={p.open} progress={p.progress} />}
+      {p.kind === "queue" && <QueueSheetContent s={p.s} accent={p.accent} open={p.open} anim={p.anim} />}
+      {p.kind === "song" && <SongSheetContent s={p.s} accent={p.accent} open={p.open} anim={p.anim} />}
+      {p.kind === "login" && <LoginSheetContent s={p.s} accent={p.accent} open={p.open} anim={p.anim} />}
     </View>
   );
 }
@@ -288,11 +293,16 @@ export function ConfirmDialog(p: {
   title: string;
   body: string;
   confirmLabel: string;
-  progress: number;
+  anim: AnimatedValue;
   open: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const backdropOpacity = p.anim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" });
+  const cardOpacity = p.anim.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
+  const cardY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [18, 0], extrapolate: "clamp" });
+  const cardScale = p.anim.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1], extrapolate: "clamp" });
+
   return (
     <View
       style={{
@@ -320,7 +330,7 @@ export function ConfirmDialog(p: {
           right: 0,
           bottom: 0,
           backgroundColor: "rgba(5,7,9,0.68)",
-          opacity: p.progress,
+          opacity: backdropOpacity,
         }}
       />
       <View
@@ -328,8 +338,8 @@ export function ConfirmDialog(p: {
         style={{
           width: "100%",
           maxWidth: 340,
-          marginTop: Math.round((1 - p.progress) * 18),
-          opacity: Math.min(1, p.progress * 1.35),
+          opacity: cardOpacity,
+          transform: [{ translateY: cardY }, { scale: cardScale }],
           backgroundColor: colors.dialog,
           borderRadius: 22,
           borderWidth: 1,

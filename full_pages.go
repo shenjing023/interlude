@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/shenjing023/interlude/internal/source"
 )
 
 //go:embed nsgo.yaml
@@ -112,15 +114,39 @@ func (a *nativeApp) refresh() {
 	case "song":
 		if t, ok := a.track(a.selected); ok {
 			s.SheetTrack = t
-			label := "立即播放"
-			if t.ID == a.current {
-				label = "打开正在播放"
+			if a.fallbackFor == t.ID {
+				s.Busy = a.fallbackBusy
+				if a.fallbackBusy {
+					s.SheetRows = []nativeRow{rowFor("fallback-loading", "正在搜索 B 站 / YouTube 完整版…", "按时长与原版度自动排序", "fallback-back")}
+				} else if len(a.fallbackRows) == 0 {
+					s.SheetRows = []nativeRow{
+						rowFor(t.ID, "重新搜索替代音源", "暂未匹配到结果，可能是网络波动", "fallback-pick"),
+						rowFor("fallback-back", "返回", "", "fallback-back"),
+					}
+				} else {
+					s.SheetRows = append(slices.Clone(a.fallbackRows), rowFor("fallback-back", "返回", "", "fallback-back"))
+				}
+			} else {
+				label := "立即播放"
+				if t.ID == a.current {
+					label = "打开正在播放"
+				}
+				like := "加入我喜欢"
+				if t.Liked {
+					like = "取消喜欢"
+				}
+				rows := []nativeRow{rowFor(t.ID, label, "", "play"), rowFor(t.ID, like, "", "favorite")}
+				if strings.HasPrefix(t.ID, "r:netease:") {
+					note := "从 B 站 / YouTube 匹配完整版"
+					if pinned := a.pinnedFallback(t.ID); pinned != "" {
+						if sk, _, ok := source.ParseID(pinned); ok && a.sources != nil {
+							note = "当前：" + a.sources.Label(sk) + "代播 · 点此重选"
+						}
+					}
+					rows = append(rows, rowFor(t.ID, "切换替代音源", note, "fallback-pick"))
+				}
+				s.SheetRows = rows
 			}
-			like := "加入我喜欢"
-			if t.Liked {
-				like = "取消喜欢"
-			}
-			s.SheetRows = []nativeRow{rowFor(t.ID, label, "", "play"), rowFor(t.ID, like, "", "favorite")}
 		}
 	case "login":
 		s.Busy = a.authBusy
@@ -322,11 +348,28 @@ func (a *nativeApp) action(kind, id string) {
 	case "song":
 		if _, ok := a.track(id); ok {
 			a.selected = id
+			a.fallbackFor = ""
+			a.fallbackBusy = false
+			a.fallbackRows = nil
 			a.openSheet("song")
 		}
 	case "now-song":
 		a.selected = a.current
+		a.fallbackFor = ""
+		a.fallbackBusy = false
+		a.fallbackRows = nil
 		a.openSheet("song")
+	case "fallback-pick":
+		a.loadFallbackCandidates(id)
+	case "fallback-use":
+		a.applyFallback(a.selected, id)
+	case "fallback-clear":
+		a.applyFallback(a.selected, "")
+	case "fallback-back":
+		a.fallbackFor = ""
+		a.fallbackBusy = false
+		a.fallbackRows = nil
+		a.refresh()
 	case "favorite":
 		if a.sheet == "song" {
 			a.sheet = ""
@@ -342,6 +385,14 @@ func (a *nativeApp) action(kind, id string) {
 		}
 	case "account-reload":
 		a.reloadAccount(id, true)
+	case "list-reload":
+		if strings.HasPrefix(a.playlist, "r:") {
+			a.fetchAccount("netease-playlist", a.playlist[2:])
+		}
+	case "load-lyrics":
+		if a.current != "" {
+			a.ensureLyricsFor(a.current)
+		}
 	case "clear-cache":
 		if a.cache != nil {
 			if count, _ := a.cache.Stats(); count > 0 {

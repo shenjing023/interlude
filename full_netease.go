@@ -24,6 +24,7 @@ const nativeNeteaseSessionKey = "netease-session-v1"
 type cachedNeteaseStream struct {
 	url     string
 	ext     string
+	quality string
 	headers map[string]string
 	trial   bool
 	expires time.Time
@@ -102,11 +103,21 @@ func (a *nativeApp) verifyNeteaseSession() {
 			}
 			a.authBusy = false
 			if err != nil {
-				a.ncmSession = netease.Session{}
-				_ = a.persistNeteaseSession(netease.Session{})
-				a.authStatus = "signed-out"
-				a.handle = ""
-				a.fail(err.Error())
+				if isAuthExpiredError(err) {
+					a.ncmSession = netease.Session{}
+					_ = a.persistNeteaseSession(netease.Session{})
+					a.authStatus = "signed-out"
+					a.handle = ""
+					a.fail("网易云登录已失效，请重新扫码")
+					return
+				}
+				// Preserve saved session on transient/offline network errors so opening
+				// the app offline never logs the user out.
+				a.authStatus = "connected"
+				if sess.Nickname != "" {
+					a.handle = sess.Nickname
+				}
+				a.refresh()
 				return
 			}
 			sess.UserID = acc.UserID
@@ -143,7 +154,7 @@ func (a *nativeApp) startNeteaseQR() {
 			}
 			a.authBusy = false
 			if err != nil {
-				a.fail(err.Error())
+				a.fail(friendlyError(err, "暂时无法获取登录二维码，请稍后重试"))
 				return
 			}
 			a.authKey = key
@@ -213,7 +224,7 @@ func (a *nativeApp) pollNeteaseQR(manual bool) {
 			a.pollBusy = false
 			if err != nil {
 				if manual {
-					a.fail(err.Error())
+					a.fail(friendlyError(err, "检查登录状态失败，请稍后重试"))
 				} else {
 					a.scheduleNeteaseQRPoll(epoch, 4*time.Second)
 				}
@@ -446,7 +457,7 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 			}
 			a.authBusy = false
 			if err != nil {
-				a.fail(err.Error())
+				a.fail(friendlyError(err, "读取网易云数据失败，请检查网络后重试"))
 				return
 			}
 			ids := make([]string, 0, len(playlists)+len(tracks))

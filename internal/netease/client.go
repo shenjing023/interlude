@@ -85,6 +85,7 @@ type StreamURL struct {
 	URL      string
 	Level    string
 	Type     string
+	Bitrate  int // bps
 	Duration int // seconds
 	Trial    bool
 }
@@ -797,39 +798,56 @@ func convertSongs(list []rawSong, privs map[int64]rawPrivilege) []Track {
 }
 
 // SongURL resolves a playable audio stream URL for a NetEase song ID,
-// preferring the requested level (defaulting to exhigh) and falling back to standard quality.
+// preferring the highest available tier (defaulting to jymaster, which NetEase
+// automatically negotiates down to the best tier permitted for the track/account)
+// and falling back to exhigh/standard if a higher tier returns no stream.
 func (c *Client) SongURL(ctx context.Context, s Session, songID, level string) (StreamURL, error) {
 	id := strings.TrimSpace(songID)
 	if id == "" {
 		return StreamURL{}, errors.New("缺少歌曲 ID")
 	}
-	if strings.TrimSpace(level) == "" {
-		level = "exhigh"
+	level = strings.TrimSpace(level)
+	if level == "" {
+		level = "jymaster"
 	}
-	st, err := c.fetchSongURL(ctx, s, id, level)
-	if err == nil && st.URL != "" {
-		return st, nil
+	levels := []string{level}
+	switch level {
+	case "standard":
+	case "exhigh", "higher":
+		levels = append(levels, "standard")
+	default:
+		levels = append(levels, "exhigh", "standard")
 	}
-	if level != "standard" {
-		st2, err2 := c.fetchSongURL(ctx, s, id, "standard")
-		if err2 == nil && st2.URL != "" {
-			return st2, nil
+	var lastErr error
+	for _, lv := range levels {
+		st, err := c.fetchSongURL(ctx, s, id, lv)
+		if err == nil && st.URL != "" {
+			return st, nil
 		}
-		if err == nil && err2 != nil {
-			err = err2
+		if err != nil && lastErr == nil {
+			lastErr = err
 		}
 	}
-	if err != nil {
-		return StreamURL{}, err
+	if lastErr != nil {
+		return StreamURL{}, lastErr
 	}
 	return StreamURL{}, errors.New("当前曲目暂无可用音源")
+}
+
+func encodeTypeForLevel(level string) string {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "standard", "higher", "exhigh":
+		return "mp3"
+	default:
+		return "flac"
+	}
 }
 
 func (c *Client) fetchSongURL(ctx context.Context, s Session, songID, level string) (StreamURL, error) {
 	body, _, err := c.postWEAPI(ctx, "/weapi/song/enhance/player/url/v1", map[string]any{
 		"ids":        "[" + songID + "]",
 		"level":      level,
-		"encodeType": "mp3",
+		"encodeType": encodeTypeForLevel(level),
 	}, s)
 	if err != nil {
 		return StreamURL{}, err
@@ -840,6 +858,7 @@ func (c *Client) fetchSongURL(ctx context.Context, s Session, songID, level stri
 			URL           string          `json:"url"`
 			Level         string          `json:"level"`
 			Type          string          `json:"type"`
+			BR            int             `json:"br"`
 			Time          int             `json:"time"`
 			FreeTrialInfo json.RawMessage `json:"freeTrialInfo"`
 		} `json:"data"`
@@ -864,6 +883,7 @@ func (c *Client) fetchSongURL(ctx context.Context, s Session, songID, level stri
 		URL:      u,
 		Level:    strings.TrimSpace(d.Level),
 		Type:     strings.TrimSpace(d.Type),
+		Bitrate:  d.BR,
 		Duration: d.Time / 1000,
 		Trial:    trial,
 	}, nil

@@ -1,13 +1,14 @@
-import { Animated, Canvas, Text, View, cleanup, computed, effect, lifecycle, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
-import type { GestureResponderEvent, KeyEvent, Size, YNode } from "nsgo";
+import { Animated, Canvas, Text, View, cleanup, computed, createAnimatedValue, effect, lifecycle, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
+import type { CompositeAnimation, GestureResponderEvent, KeyEvent, Size, YNode } from "nsgo";
 import { action, next, previous, readPlayback, seek, toggle } from "interlude/full";
 import { paintArtwork } from "./artwork";
-import { clamp, mistToneFor, singleTheme } from "./themes";
+import { CENTER_VARIANT_COUNT, PROGRESS_VARIANT_COUNT, clamp, mistToneFor, pickRandomVariant, singleTheme } from "./themes";
 import { LyricsOverlay } from "./player/LyricsOverlay";
 import { PlayerControls } from "./player/PlayerControls";
+import { SPRINGS, springTo, timingTo } from "./motion";
 import { fill } from "./tokens";
 
-export function NativePlayer(p: { theme: string; family: string; hasFeedback?: boolean; leftHand?: boolean }) {
+export function NativePlayer(p: { theme: string; hasFeedback?: boolean; leftHand?: boolean }) {
   const v = computed(() => readPlayback());
   const insets = safeAreaInsets();
   const size = signal<Size>({ width: 390, height: 820 });
@@ -16,10 +17,16 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
   const reveal = signal({ amount: 0, dir: 1 });
   const phase = signal(0);
   const tapSpark = signal(0);
+  const centerVariant = signal(pickRandomVariant(CENTER_VARIANT_COUNT));
+  const progressVariant = signal(pickRandomVariant(PROGRESS_VARIANT_COUNT));
   const showLyrics = signal(false);
   const lyricsMounted = signal(false);
-  const lyricsProgress = signal(0);
+  const lyricsAnim = createAnimatedValue(0);
   const lyricsHeight = signal(340);
+  const enterAnim = createAnimatedValue(reduceMotion() ? 1 : 0);
+  const enterRun = springTo(enterAnim, 1, SPRINGS.sheet);
+  const enterY = enterAnim.interpolate({ inputRange: [0, 1], outputRange: [32, 0], extrapolate: "clamp" });
+  const enterScale = enterAnim.interpolate({ inputRange: [0, 1], outputRange: [0.975, 1], extrapolate: "clamp" });
   const lyricsList = signal<Array<{ time: number; text: string }>>([]);
   const lineFrames = new Map<number, { y: number; h: number }>();
 
@@ -54,15 +61,31 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
 
   let lyricPane: YNode | undefined;
   let lyricsSig = "";
+  let lastMotionTrackId = untracked(v).track.id || "";
   let centeredOnOpen = false;
   let prevLyricsVisible = false;
   let gesture: { id: number; track: string; mode: "swipe" | "tap" | "slider"; x: number; y: number; at: number } | null = null;
   let slide: ReturnType<typeof Animated.tween> | null = null;
   let pulse: ReturnType<typeof Animated.tween> | null = null;
-  let lyricsTween: ReturnType<typeof Animated.tween> | null = null;
+  let lyricsRun: CompositeAnimation | null = null;
+  let lyricsSeq = 0;
+
+  // Re-roll center + progress motion independently on every new track (true random, anti-repeat)
+  effect(() => {
+    const id = v().track.id || "";
+    if (!id || id === lastMotionTrackId) return;
+    lastMotionTrackId = id;
+    centerVariant.set(pickRandomVariant(CENTER_VARIANT_COUNT, untracked(centerVariant)));
+    progressVariant.set(pickRandomVariant(PROGRESS_VARIANT_COUNT, untracked(progressVariant)));
+  });
 
   function openLyricsView() {
-    if (!showLyrics()) showLyrics.set(true);
+    if (!showLyrics()) {
+      showLyrics.set(true);
+      if (untracked(lyricsList).length === 0 && !untracked(v).lyricsLoading) {
+        action("load-lyrics", "");
+      }
+    }
   }
 
   function closeLyricsView() {
@@ -122,23 +145,22 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
 
   effect(() => {
     const open = showLyrics();
-    lyricsTween?.stop();
+    const seq = ++lyricsSeq;
+    lyricsRun?.stop();
+    lyricsRun = null;
     if (reduceMotion()) {
       lyricsMounted.set(open);
-      lyricsProgress.set(open ? 1 : 0);
+      lyricsAnim.set(open ? 1 : 0);
       return;
     }
     if (open) {
       lyricsMounted.set(true);
-      const a = Animated.tween({ from: untracked(lyricsProgress), toValue: 1, duration: 240, easing: "easeOut" }, lyricsProgress.set);
-      lyricsTween = a;
+      lyricsRun = springTo(lyricsAnim, 1, SPRINGS.sheet);
       return;
     }
     if (!untracked(lyricsMounted)) return;
-    const a = Animated.tween({ from: untracked(lyricsProgress), toValue: 0, duration: 190, easing: "easeIn" }, lyricsProgress.set);
-    lyricsTween = a;
-    a.finished.then((ok) => {
-      if (ok && lyricsTween === a && !untracked(showLyrics)) {
+    lyricsRun = timingTo(lyricsAnim, 0, 175, (ok) => {
+      if (ok && lyricsSeq === seq && !untracked(showLyrics)) {
         lyricsMounted.set(false);
       }
     });
@@ -172,27 +194,30 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
   });
 
   cleanup(() => {
+    enterRun?.stop();
     slide?.stop();
     pulse?.stop();
-    lyricsTween?.stop();
+    lyricsRun?.stop();
   });
 
   function turn(dir: number, from = 0, commit = true) {
     if (slide) return;
     const switchNow = () => (dir > 0 ? next : previous)();
-    if (reduceMotion()) {
+    if (commit) {
       reveal.set({ amount: 0, dir });
-      if (commit) switchNow();
+      switchNow();
       return;
     }
-    const track = v().track.id;
-    const a = Animated.tween({ from, toValue: commit ? 1 : 0, duration: commit ? 260 : 190, easing: "easeOut" }, (amount) =>
+    if (reduceMotion() || from <= 0.001) {
+      reveal.set({ amount: 0, dir });
+      return;
+    }
+    const a = Animated.tween({ from, toValue: 0, duration: 170, easing: "easeOut" }, (amount) =>
       reveal.set({ amount, dir })
     );
     slide = a;
     a.finished.then((ok) => {
       if (!ok || slide !== a) return;
-      if (commit && v().track.id === track) switchNow();
       reveal.set({ amount: 0, dir });
       slide = null;
     });
@@ -262,7 +287,16 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
   }
 
   return (
-    <View testID="native-player" style={{ flex: 1, backgroundColor: singleTheme.bg }} onLayout={({ bounds }) => size.set(bounds.size)}>
+    <View
+      testID="native-player"
+      style={{
+        flex: 1,
+        backgroundColor: singleTheme.bg,
+        opacity: enterAnim,
+        transform: [{ translateY: enterY }, { scale: enterScale }],
+      }}
+      onLayout={({ bounds }) => size.set(bounds.size)}
+    >
       {/* Full-bleed Horizon Mist ambient canvas */}
       <Canvas
         testID="art-horizon"
@@ -278,6 +312,7 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
             dir: r.dir,
             pulse: tapSpark(),
             playing: playing(),
+            variant: centerVariant(),
           });
           const fade = c.createLinearGradient(0, b.height * 0.42, 0, b.height * 0.78);
           fade.addColorStop(0, "rgba(11,13,15,0)");
@@ -308,9 +343,10 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
       {lyricsMounted() && (
         <LyricsOverlay
           open={showLyrics()}
-          progress={lyricsProgress()}
+          anim={lyricsAnim}
           height={lyricsHeight()}
           lyrics={lyricsList()}
+          loading={!!v().lyricsLoading}
           activeIdx={activeLyricIdx}
           onRef={(node) => {
             lyricPane = node;
@@ -325,7 +361,6 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
       {/* Lower One-Handed Control Deck */}
       <PlayerControls
         v={v}
-        family={p.family}
         leftHand={p.leftHand}
         width={() => size().width}
         onSliderWidth={(w) => slider.set(w)}
@@ -335,6 +370,8 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
         playing={playing}
         phase={phase}
         tone={tone}
+        art={art}
+        progressVariant={progressVariant}
         canRespond={() => gesture === null && slide === null}
         onSeekGrant={(e) => down(e, true)}
         onSeekMove={move}
@@ -369,7 +406,7 @@ export function NativePlayer(p: { theme: string; family: string; hasFeedback?: b
           }}
         >
           <Text role="alert" style={{ color: "#F6DDD6", fontSize: 13.5, fontWeight: "500", textAlign: "center" }}>
-            无法播放 · 点此重试
+            {v().problem ? v().problem + " · 点此重试" : "无法播放 · 点此重试"}
           </Text>
         </View>
       )}

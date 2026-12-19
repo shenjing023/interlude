@@ -26,6 +26,7 @@ type Track struct {
 type Stream struct {
 	URL      string
 	Ext      string
+	Quality  string
 	Headers  map[string]string
 	Duration int
 	TTL      time.Duration

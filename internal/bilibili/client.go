@@ -49,6 +49,7 @@ type Track struct {
 type Stream struct {
 	URL      string
 	Ext      string
+	Quality  string
 	Duration int
 	Headers  map[string]string
 }
@@ -214,12 +215,20 @@ func (c *Client) AudioURL(ctx context.Context, bvid string) (Stream, error) {
 	playBody, err := c.getWBI(ctx, "/x/player/wbi/playurl", map[string]string{
 		"bvid":  bvid,
 		"cid":   strconv.FormatInt(viewRes.Data.CID, 10),
-		"fnval": "16",
+		"fnval": "4048",
 		"fnver": "0",
 		"fourk": "1",
 	})
 	if err != nil {
 		return Stream{}, err
+	}
+	type dashAudioTrack struct {
+		ID        int      `json:"id"`
+		BaseURL   string   `json:"baseUrl"`
+		BaseURL2  string   `json:"base_url"`
+		BackupURL []string `json:"backupUrl"`
+		Bandwidth int      `json:"bandwidth"`
+		Codecs    string   `json:"codecs"`
 	}
 	var playRes struct {
 		Code    int    `json:"code"`
@@ -227,14 +236,11 @@ func (c *Client) AudioURL(ctx context.Context, bvid string) (Stream, error) {
 		Data    struct {
 			Timelength int `json:"timelength"`
 			Dash       struct {
-				Audio []struct {
-					ID        int      `json:"id"`
-					BaseURL   string   `json:"baseUrl"`
-					BaseURL2  string   `json:"base_url"`
-					BackupURL []string `json:"backupUrl"`
-					Bandwidth int      `json:"bandwidth"`
-					Codecs    string   `json:"codecs"`
-				} `json:"audio"`
+				Audio []dashAudioTrack `json:"audio"`
+				Flac  *struct {
+					Display bool            `json:"display"`
+					Audio   *dashAudioTrack `json:"audio"`
+				} `json:"flac"`
 			} `json:"dash"`
 			DURL []struct {
 				URL string `json:"url"`
@@ -256,16 +262,37 @@ func (c *Client) AudioURL(ctx context.Context, bvid string) (Stream, error) {
 		dur = playRes.Data.Timelength / 1000
 	}
 
+	pickTrackURL := func(a dashAudioTrack) string {
+		if u := strings.TrimSpace(a.BaseURL); u != "" {
+			return u
+		}
+		if u := strings.TrimSpace(a.BaseURL2); u != "" {
+			return u
+		}
+		if len(a.BackupURL) > 0 {
+			return strings.TrimSpace(a.BackupURL[0])
+		}
+		return ""
+	}
+
+	// Prefer Hi-Res FLAC stream when available.
+	if playRes.Data.Dash.Flac != nil && playRes.Data.Dash.Flac.Audio != nil {
+		if flacURL := pickTrackURL(*playRes.Data.Dash.Flac.Audio); flacURL != "" {
+			return Stream{
+				URL:      flacURL,
+				Ext:      "flac",
+				Quality:  "Hi-Res",
+				Duration: dur,
+				Headers:  StreamHeaders(),
+			}, nil
+		}
+	}
+
 	var bestURL string
 	bestScore := -1
+	bestBW := 0
 	for _, a := range playRes.Data.Dash.Audio {
-		u := strings.TrimSpace(a.BaseURL)
-		if u == "" {
-			u = strings.TrimSpace(a.BaseURL2)
-		}
-		if u == "" && len(a.BackupURL) > 0 {
-			u = strings.TrimSpace(a.BackupURL[0])
-		}
+		u := pickTrackURL(a)
 		if u == "" {
 			continue
 		}
@@ -277,6 +304,7 @@ func (c *Client) AudioURL(ctx context.Context, bvid string) (Stream, error) {
 		if score > bestScore {
 			bestScore = score
 			bestURL = u
+			bestBW = a.Bandwidth
 		}
 	}
 	if bestURL == "" && len(playRes.Data.DURL) > 0 {
@@ -285,9 +313,16 @@ func (c *Client) AudioURL(ctx context.Context, bvid string) (Stream, error) {
 	if bestURL == "" {
 		return Stream{}, errors.New("该 B 站稿件暂无可用音频流")
 	}
+	quality := ""
+	if bestBW >= 160000 {
+		quality = "192k AAC"
+	} else if bestBW >= 100000 {
+		quality = "128k AAC"
+	}
 	return Stream{
 		URL:      bestURL,
 		Ext:      "m4a",
+		Quality:  quality,
 		Duration: dur,
 		Headers:  StreamHeaders(),
 	}, nil

@@ -1,8 +1,7 @@
-import { Animated, List, Scroll, Text, View, cleanup, computed, effect, mount, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
-import type { YNode } from "nsgo";
+import { List, Scroll, Text, View, cleanup, computed, createAnimatedValue, effect, mount, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
+import type { CompositeAnimation, YNode } from "nsgo";
 import { action, keyboardHeight, nav, readScreen, tab } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
-import inkFamily from "../resources/fonts/sun-ink.woff";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
 import { NativePlayer } from "./NativePlayer";
@@ -10,6 +9,7 @@ import { Btn, Caption, Home, Note, PlaylistCard, PlaylistGrid, Row, Track } from
 import { SearchBox } from "./SearchBox";
 import { MiniPlayer } from "./components/MiniPlayer";
 import { ConfirmDialog, SheetOverlay } from "./components/Sheets";
+import { SPRINGS, springTo, timingTo } from "./motion";
 import { ash, colors, dark, paper, row, tint } from "./tokens";
 
 const sections: Record<string, [string, string]> = {
@@ -86,10 +86,20 @@ function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) 
   const otherEntries = () => (gridPage() ? entries().filter((d) => d.action !== "list") : entries());
   const empty = () => emptyCopy[route()];
   const vacant = () => !!empty() && !records().length && !s().busy && !s().problem && entries().length === 0;
+  const canRetryPage = () => !!s().problem && !s().sheet && !s().busy && ["recommend", "cloud", "daily", "list"].includes(route());
 
   return (
     <View style={{ paddingHorizontal: 20, paddingBottom: 24, gap: 12 }}>
       {!!s().problem && !s().sheet && <Note text={s().problem} kind="error" />}
+      {canRetryPage() && (
+        <Btn
+          id="retry-page"
+          label="重新加载"
+          strong={true}
+          shade={p.accent}
+          run={() => action(route() === "list" ? "list-reload" : "account-reload", route())}
+        />
+      )}
       {!!s().notice && !s().sheet && <Note text={s().notice} />}
       {route() === "home" && <Home s={s()} accent={p.accent} />}
       {route() === "settings" && <Settings s={s()} accent={p.accent} onClearCache={p.onClearCache} />}
@@ -131,6 +141,11 @@ function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) 
 function Feedback(p: { s: nativeScreen; floating?: boolean }) {
   const accent = () => tint(p.s.theme || "sun");
   const insets = safeAreaInsets();
+  const enter = createAnimatedValue(reduceMotion() ? 1 : 0);
+  const enterRun = springTo(enter, 1, SPRINGS.card);
+  cleanup(() => enterRun?.stop());
+  const slideY = enter.interpolate({ inputRange: [0, 1], outputRange: [p.floating ? -12 : 12, 0], extrapolate: "clamp" });
+  const scale = enter.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1], extrapolate: "clamp" });
   return (
     <View
       testID="feedback"
@@ -145,6 +160,8 @@ function Feedback(p: { s: nativeScreen; floating?: boolean }) {
         borderColor: colors.edgeStrong,
         borderWidth: 1,
         minHeight: 50,
+        opacity: enter,
+        transform: [{ translateY: slideY }, { scale }],
         ...(p.floating
           ? { position: "absolute" as const, left: 22, right: 22, top: Math.max(44, insets().top + 10) }
           : { marginHorizontal: 16, marginBottom: 8 }),
@@ -212,11 +229,20 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
       <Text
         testID="page-title"
         role="header"
-        style={{ fontFamily: inkFamily, color: colors.paperBright, fontSize: 30, letterSpacing: 0.4, numberOfLines: 2 }}
+        style={{ color: colors.paperBright, fontSize: 30, fontWeight: "600", letterSpacing: 0.4, numberOfLines: 2 }}
       >
         {s().playlist || meta()[0]}
       </Text>
       {!!s().problem && !s().sheet && <Note text={s().problem} kind="error" />}
+      {!!s().problem && !s().sheet && !s().busy && ["recommend", "cloud", "daily", "list"].includes(r()) && (
+        <Btn
+          id="retry-page"
+          label="重新加载"
+          strong={true}
+          shade={col()}
+          run={() => action(r() === "list" ? "list-reload" : "account-reload", r())}
+        />
+      )}
       {!!s().notice && !s().sheet && <Note text={s().notice} />}
       {otherEntries().length > 0 && (
         <View>
@@ -315,7 +341,7 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
             <Text
               testID="page-title"
               role="header"
-              style={{ fontFamily: inkFamily, color: colors.paperBright, fontSize: 30, letterSpacing: 0.4, numberOfLines: 2 }}
+              style={{ color: colors.paperBright, fontSize: 30, fontWeight: "600", letterSpacing: 0.4, numberOfLines: 2 }}
             >
               {s().playlist || meta()[0]}
             </Text>
@@ -338,7 +364,7 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
               <Text
                 testID="page-title"
                 role="header"
-                style={{ fontFamily: inkFamily, color: colors.paperBright, fontSize: 30, letterSpacing: 0.4, numberOfLines: 2 }}
+                style={{ color: colors.paperBright, fontSize: 30, fontWeight: "600", letterSpacing: 0.4, numberOfLines: 2 }}
               >
                 {s().playlist || meta()[0]}
               </Text>
@@ -357,20 +383,129 @@ function SearchPane() {
   return <SearchBox screen={s()} accent={tint(s().theme || "sun")} />;
 }
 
-function Shell(p: { offsets: Map<string, number>; onClearCache: () => void }) {
+function routeDepth(route: string): number {
+  if (route === "list") return 2;
+  if (route === "likes" || route === "daily" || route === "recommend" || route === "cloud") return 1;
+  return 0;
+}
+
+function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; fromPlayer?: boolean }) {
   const s = computed(() => readScreen());
   const r = computed(() => s().route || "home");
   const searchPage = computed(() => ["search", "result", "empty"].includes(r()));
+  const pageKey = computed(() => {
+    const rt = r();
+    if (rt === "list") return "list:" + (s().listID || "");
+    if (rt === "result" || rt === "empty") return "search";
+    return rt;
+  });
   const insets = safeAreaInsets();
   const kb = computed(() => Math.max(0, keyboardHeight()));
   const col = () => tint(s().theme || "sun");
   const meta = () => sections[r()] || sections.home;
+  const dockW = signal(0);
+  const activeIdx = computed(() => Math.max(0, tabs.findIndex(([id]) => id === (s().activeTab || "home"))));
+  const pillX = createAnimatedValue(0);
+  let pillAnim: CompositeAnimation | null = null;
+  let pillInit = false;
+  effect(() => {
+    const w = dockW();
+    const idx = activeIdx();
+    if (w <= 12) return;
+    const slotW = (w - 12) / tabs.length;
+    const target = idx * slotW;
+    pillAnim?.stop();
+    if (!pillInit || reduceMotion()) {
+      pillX.set(target);
+      pillInit = true;
+      return;
+    }
+    pillAnim = springTo(pillX, target, SPRINGS.card);
+  });
+
+  // Subtle spatial reveal when returning from the full-screen player
+  const shellEnter = createAnimatedValue(p.fromPlayer && !reduceMotion() ? 0 : 1);
+  const shellEnterRun = p.fromPlayer ? springTo(shellEnter, 1, SPRINGS.sheet) : null;
+  const shellY = shellEnter.interpolate({ inputRange: [0, 1], outputRange: [-10, 0], extrapolate: "clamp" });
+  const shellScale = shellEnter.interpolate({ inputRange: [0, 1], outputRange: [0.978, 1], extrapolate: "clamp" });
+  const shellOp = shellEnter.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1], extrapolate: "clamp" });
+
+  // Directional GPU page transition for tab switches & drill-down push/pop
+  const pageX = createAnimatedValue(0);
+  const pageScale = createAnimatedValue(1);
+  const pageOp = createAnimatedValue(1);
+  let pageRunX: CompositeAnimation | null = null;
+  let pageRunScale: CompositeAnimation | null = null;
+  let pageRunOp: CompositeAnimation | null = null;
+  let prevPageKey = untracked(pageKey);
+  let prevDepth = routeDepth(untracked(r));
+  let prevTabIdx = untracked(activeIdx);
+  effect(() => {
+    const nextKey = pageKey();
+    const nextDepth = routeDepth(untracked(r));
+    const nextTabIdx = untracked(activeIdx);
+    if (nextKey === prevPageKey) return;
+    const dDepth = nextDepth - prevDepth;
+    const dTab = nextTabIdx - prevTabIdx;
+    prevPageKey = nextKey;
+    prevDepth = nextDepth;
+    prevTabIdx = nextTabIdx;
+
+    pageRunX?.stop();
+    pageRunScale?.stop();
+    pageRunOp?.stop();
+    if (reduceMotion()) {
+      pageX.set(0);
+      pageScale.set(1);
+      pageOp.set(1);
+      return;
+    }
+    let startX = 16;
+    let startScale = 0.992;
+    let preset: (typeof SPRINGS)[keyof typeof SPRINGS] = SPRINGS.card;
+    if (dDepth > 0) {
+      startX = 24;
+      startScale = 0.986;
+      preset = SPRINGS.sheet;
+    } else if (dDepth < 0) {
+      startX = -20;
+      startScale = 0.992;
+      preset = SPRINGS.sheet;
+    } else if (dTab !== 0) {
+      startX = dTab > 0 ? 18 : -18;
+      startScale = 0.994;
+      preset = SPRINGS.card;
+    }
+    pageX.set(startX);
+    pageScale.set(startScale);
+    pageOp.set(0.22);
+    pageRunX = springTo(pageX, 0, preset);
+    pageRunScale = springTo(pageScale, 1, preset);
+    pageRunOp = timingTo(pageOp, 1, 180);
+  });
+
+  cleanup(() => {
+    pillAnim?.stop();
+    shellEnterRun?.stop();
+    pageRunX?.stop();
+    pageRunScale?.stop();
+    pageRunOp?.stop();
+  });
 
   return (
-    <View testID={"page-" + r()} style={{ flex: 1, backgroundColor: dark, paddingBottom: kb() }}>
-      <View style={{ ...row, paddingTop: Math.max(12, insets().top + 10), paddingBottom: 8, marginHorizontal: 20, gap: 8 }}>
+    <View
+      testID={"page-" + r()}
+      style={{
+        flex: 1,
+        backgroundColor: dark,
+        paddingBottom: kb(),
+        opacity: shellOp,
+        transform: [{ translateY: shellY }, { scale: shellScale }],
+      }}
+    >
+      <View style={{ ...row, paddingTop: Math.max(12, insets().top + 10), paddingBottom: 8, marginHorizontal: 20, gap: 8, opacity: pageOp }}>
         {r() === "home" ? (
-          <Text testID="page-title" role="header" style={{ fontFamily: inkFamily, color: colors.paperBright, fontSize: 26, letterSpacing: 0.5 }}>
+          <Text testID="page-title" role="header" style={{ color: colors.paperBright, fontSize: 26, fontWeight: "600", letterSpacing: 0.5 }}>
             {meta()[0]}
           </Text>
         ) : (
@@ -379,12 +514,17 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void }) {
         <Text style={{ color: "#686E78", fontSize: 10.5, letterSpacing: 1.8, fontFamily: "monospace" }}>INTERLUDE</Text>
       </View>
 
-      {searchPage() ? <SearchPane /> : <PageScroll offsets={p.offsets} onClearCache={p.onClearCache} />}
+      <View style={{ flex: 1, opacity: pageOp, transform: [{ translateX: pageX }, { scale: pageScale }] }}>
+        {searchPage() ? <SearchPane /> : <PageScroll offsets={p.offsets} onClearCache={p.onClearCache} />}
+      </View>
 
       {!!s().feedback && !s().sheet && <Feedback s={s()} />}
       {kb() <= 0 && <MiniPlayer s={s()} accent={col()} />}
       {kb() <= 0 && (
         <View
+          onLayout={({ bounds }) => {
+            if (Math.abs(bounds.size.width - untracked(dockW)) > 0.5) dockW.set(bounds.size.width);
+          }}
           style={{
             ...row,
             marginHorizontal: 16,
@@ -397,6 +537,21 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void }) {
             borderColor: "rgba(255,255,255,0.09)",
           }}
         >
+          {dockW() > 12 && (
+            <View
+              style={{
+                position: "absolute",
+                left: 6,
+                top: 6,
+                width: (dockW() - 12) / tabs.length,
+                height: 46,
+                borderRadius: 23,
+                backgroundColor: colors.accentTint,
+                pointerEvents: "none",
+                transform: [{ translateX: pillX }],
+              }}
+            />
+          )}
           {tabs.map(([id, label]) => {
             const on = s().activeTab === id;
             return (
@@ -414,10 +569,10 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void }) {
                   justifyContent: "center",
                   height: 46,
                   borderRadius: 23,
-                  backgroundColor: on ? colors.accentTint : "transparent",
+                  backgroundColor: on && dockW() <= 12 ? colors.accentTint : "transparent",
                   gap: 3,
                 }}
-                pressedStyle={{ opacity: 0.72 }}
+                pressedStyle={{ opacity: 0.72, transform: [{ scale: 0.94 }] }}
                 focusVisibleStyle={{ borderWidth: 1, borderColor: col() }}
               >
                 <Icon glyph={id} tint={on ? col() : "#747B84"} size={19} />
@@ -435,65 +590,70 @@ function App() {
   const screen = computed(() => readScreen());
   const offsets = new Map<string, number>();
   const isPlayer = computed(() => screen().route === "player");
+  let returnedFromPlayer = false;
+  let prevIsPlayer = untracked(isPlayer);
+  effect(() => {
+    const now = isPlayer();
+    if (prevIsPlayer && !now) returnedFromPlayer = true;
+    else if (now) returnedFromPlayer = false;
+    prevIsPlayer = now;
+  });
 
   const sheetMounted = signal("");
-  const sheetProgress = signal(0);
-  let sheetTween: ReturnType<typeof Animated.tween> | null = null;
+  const sheetAnim = createAnimatedValue(0);
+  let sheetRun: CompositeAnimation | null = null;
+  let sheetSeq = 0;
   effect(() => {
     const next = screen().sheet || "";
-    sheetTween?.stop();
+    const seq = ++sheetSeq;
+    sheetRun?.stop();
+    sheetRun = null;
     if (reduceMotion()) {
       sheetMounted.set(next);
-      sheetProgress.set(next ? 1 : 0);
+      sheetAnim.set(next ? 1 : 0);
       return;
     }
     if (next) {
       const prev = untracked(sheetMounted);
       sheetMounted.set(next);
-      const from = prev && prev !== next ? 0.68 : Math.max(0.08, untracked(sheetProgress));
-      sheetProgress.set(from);
-      const a = Animated.tween({ from, toValue: 1, duration: prev && prev !== next ? 180 : 240, easing: "easeOut" }, sheetProgress.set);
-      sheetTween = a;
+      if (prev && prev !== next) sheetAnim.set(0.72);
+      sheetRun = springTo(sheetAnim, 1, SPRINGS.sheet);
       return;
     }
     if (!untracked(sheetMounted)) return;
-    const a = Animated.tween({ from: untracked(sheetProgress), toValue: 0, duration: 190, easing: "easeIn" }, sheetProgress.set);
-    sheetTween = a;
-    a.finished.then((ok) => {
-      if (ok && sheetTween === a && !(untracked(() => screen().sheet) || "")) sheetMounted.set("");
+    sheetRun = timingTo(sheetAnim, 0, 175, (ok) => {
+      if (ok && sheetSeq === seq && !(untracked(() => screen().sheet) || "")) sheetMounted.set("");
     });
   });
 
   const confirmKind = signal<"" | "cache">("");
   const confirmMounted = signal<"" | "cache">("");
-  const confirmProgress = signal(0);
-  let confirmTween: ReturnType<typeof Animated.tween> | null = null;
+  const confirmAnim = createAnimatedValue(0);
+  let confirmRun: CompositeAnimation | null = null;
+  let confirmSeq = 0;
   effect(() => {
     const next = confirmKind();
-    confirmTween?.stop();
+    const seq = ++confirmSeq;
+    confirmRun?.stop();
+    confirmRun = null;
     if (reduceMotion()) {
       confirmMounted.set(next);
-      confirmProgress.set(next ? 1 : 0);
+      confirmAnim.set(next ? 1 : 0);
       return;
     }
     if (next) {
       confirmMounted.set(next);
-      const from = Math.max(0.08, untracked(confirmProgress));
-      confirmProgress.set(from);
-      const a = Animated.tween({ from, toValue: 1, duration: 200, easing: "easeOut" }, confirmProgress.set);
-      confirmTween = a;
+      confirmRun = springTo(confirmAnim, 1, SPRINGS.card);
       return;
     }
     if (!untracked(confirmMounted)) return;
-    const a = Animated.tween({ from: untracked(confirmProgress), toValue: 0, duration: 160, easing: "easeIn" }, confirmProgress.set);
-    confirmTween = a;
-    a.finished.then((ok) => {
-      if (ok && confirmTween === a && !untracked(confirmKind)) confirmMounted.set("");
+    confirmRun = timingTo(confirmAnim, 0, 150, (ok) => {
+      if (ok && confirmSeq === seq && !untracked(confirmKind)) confirmMounted.set("");
     });
   });
   cleanup(() => {
-    sheetTween?.stop();
-    confirmTween?.stop();
+    sheetRun?.stop();
+    confirmRun?.stop();
   });
 
   const col = () => tint(screen().theme || "sun");
@@ -505,19 +665,18 @@ function App() {
         {isPlayer() ? (
           <NativePlayer
             theme={screen().theme || "sun"}
-            family={inkFamily}
             hasFeedback={!!screen().feedback}
             leftHand={!!screen().leftHand}
           />
         ) : (
-          <Shell offsets={offsets} onClearCache={() => confirmKind.set("cache")} />
+          <Shell offsets={offsets} onClearCache={() => confirmKind.set("cache")} fromPlayer={returnedFromPlayer} />
         )}
         {!!sheetMounted() && (
           <SheetOverlay
             s={screen()}
             kind={sheetMounted()}
             accent={col()}
-            progress={sheetProgress()}
+            anim={sheetAnim}
             open={activeSheet() === sheetMounted()}
           />
         )}
@@ -534,7 +693,7 @@ function App() {
               "）吗？清空后再次播放需要重新联网加载。"
             }
             confirmLabel="确认清空"
-            progress={confirmProgress()}
+            anim={confirmAnim}
             open={confirmKind() === "cache"}
             onCancel={() => confirmKind.set("")}
             onConfirm={() => {

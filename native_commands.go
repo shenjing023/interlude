@@ -20,6 +20,22 @@ func (a *nativeApp) shortcuts() {
 }
 
 func (a *nativeApp) toggle() {
+	if a.loadingPlay {
+		a.playEpoch++
+		a.loadingPlay = false
+		a.notice = ""
+		a.p.set(false)
+		a.updatePlayer("")
+		a.refresh()
+		return
+	}
+	if (a.playErr != "" || (!a.p.playing && a.p.nativeItem == nil)) && a.current != "" && a.sourceFor(a.current) != "" {
+		a.playErr = ""
+		a.retriedTrackID = ""
+		delete(a.remoteURL, a.current)
+		a.playRemoteTrack(a.current, false, 0)
+		return
+	}
 	a.playErr = ""
 	a.p.media(core.MediaCommand{Kind: core.MediaTogglePlayPause})
 	a.refresh()
