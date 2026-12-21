@@ -1,7 +1,7 @@
 name: 间奏
 id: com.shenjing023.interlude.native
-version: 1.0.11
-build_number: 57
+version: 1.0.15
+build_number: 61
 icon:
   png: assets/Icon.png
 launch_screen:

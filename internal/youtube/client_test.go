@@ -9,8 +9,11 @@ import (
 )
 
 func TestSearchAndAudioURL(t *testing.T) {
+	var gotVisitorHeader string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/youtubei/v1/visitor_id":
+			_, _ = w.Write([]byte(`{"responseContext":{"visitorData":"test-visitor-token"}}`))
 		case "/youtubei/v1/search":
 			_, _ = w.Write([]byte(`{
 				"contents": {
@@ -31,6 +34,7 @@ func TestSearchAndAudioURL(t *testing.T) {
 				}
 			}`))
 		case "/youtubei/v1/player":
+			gotVisitorHeader = r.Header.Get("X-Goog-Visitor-Id")
 			_, _ = w.Write([]byte(`{
 				"playabilityStatus":{"status":"OK"},
 				"videoDetails":{"lengthSeconds":"243"},
@@ -62,8 +66,14 @@ func TestSearchAndAudioURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AudioURL failed: %v", err)
 	}
-	if st.URL != "https://cdn.example/audio.webm" || st.Ext != "webm" || st.Quality != "Opus 160k" || st.Duration != 243 {
+	if gotVisitorHeader != "test-visitor-token" {
+		t.Fatalf("expected X-Goog-Visitor-Id header, got %q", gotVisitorHeader)
+	}
+	if !strings.HasPrefix(st.URL, "https://cdn.example/audio.m4a?cpn=") || st.Ext != "m4a" || st.Quality != "AAC 128k" || st.Duration != 243 {
 		t.Fatalf("unexpected stream: %+v", st)
+	}
+	if _, hasOrigin := st.Headers["Origin"]; hasOrigin {
+		t.Fatalf("expected app stream headers to omit web Origin, got %+v", st.Headers)
 	}
 }
 
@@ -81,9 +91,12 @@ func TestAudioURLAggregatesProfileErrors(t *testing.T) {
 		t.Fatal("expected error when all InnerTube profiles fail")
 	}
 	msg := err.Error()
-	for _, prof := range []string{"VISIONOS", "ANDROID_VR", "IOS"} {
+	for _, prof := range []string{"VISIONOS", "IOS", "ANDROID_VR", "ANDROID", "TV_EMBED"} {
 		if !strings.Contains(msg, prof) {
 			t.Fatalf("expected error to mention %s, got %q", prof, msg)
 		}
+	}
+	if !strings.Contains(msg, "人机验证") {
+		t.Fatalf("expected bot-check hint in error, got %q", msg)
 	}
 }
