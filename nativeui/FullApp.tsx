@@ -1,7 +1,7 @@
 import { List, Scroll, Text, View, cleanup, computed, createAnimatedValue, effect, mount, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
 import type { CompositeAnimation, YNode } from "nsgo";
 import { action, keyboardHeight, nav, readScreen, tab } from "interlude/full";
-import type { nativeScreen } from "interlude/full";
+import type { nativeScreen, nativeTrack } from "interlude/full";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
 import { NativePlayer } from "./NativePlayer";
@@ -133,7 +133,9 @@ function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) 
           ))}
         </View>
       )}
-      {route() === "list" && records().length > 0 && s().hasMore && <ListPagination s={s()} count={records().length} accent={p.accent} />}
+      {route() === "list" && records().length > 0 && (s().hasMore || s().loadMoreBusy || !!s().loadMoreErr) && (
+        <ListPaginationFooter s={s()} count={records().length} accent={p.accent} />
+      )}
       {s().busy && !searchPage() && s().sheet !== "login" && !records().length && !listEntries().length && (
         <Note text="正在读取歌单…" />
       )}
@@ -141,26 +143,31 @@ function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) 
   );
 }
 
-function ListPagination(p: { s: nativeScreen; count: number; accent: string }) {
+type TrackListItem = { kind: "track"; track: nativeTrack; index: number } | { kind: "pagination" };
+
+function ListPaginationFooter(p: { s: nativeScreen; count: number; accent: string; onRetry?: () => void }) {
+  const loaded = () => p.s.loadedCount || p.count;
+  const total = () => p.s.totalCount || p.count;
+  const trigger = () => {
+    if (p.s.loadMoreBusy) return;
+    p.onRetry?.();
+    action("list-more", p.s.listID || "");
+  };
   return (
-    <View testID="list-pagination" style={{ gap: 6, paddingTop: 2 }}>
-      <View style={{ ...row, justifyContent: "space-between", gap: 10 }}>
-        <Text style={{ fontSize: 12.5, color: ash, flex: 1 }}>
-          {`已加载 ${p.s.loadedCount || p.count} / ${p.s.totalCount || p.count} 首`}
-        </Text>
-        <Btn
-          id="list-load-more"
-          label={p.s.loadMoreBusy ? "正在加载…" : p.s.loadMoreErr ? "重试加载" : "加载更多"}
-          shade={p.accent}
-          run={() => {
-            if (!p.s.loadMoreBusy) action("list-more", p.s.listID || "");
-          }}
-        />
-      </View>
-      {!!p.s.loadMoreErr && (
-        <Text role="alert" style={{ fontSize: 12, color: "#F2B8AD" }}>
-          {p.s.loadMoreErr}
-        </Text>
+    <View testID="list-pagination" style={{ alignItems: "center", justifyContent: "center", paddingVertical: 18, gap: 6 }}>
+      {p.s.loadMoreBusy ? (
+        <Text style={{ fontSize: 12.5, color: ash }}>{`正在加载更多曲目（${loaded()} / ${total()}）…`}</Text>
+      ) : p.s.loadMoreErr ? (
+        <View style={{ alignItems: "center", gap: 6 }}>
+          <Text role="alert" style={{ fontSize: 12.5, color: "#F2B8AD" }}>
+            {p.s.loadMoreErr}
+          </Text>
+          <Btn id="list-load-more" label="重试加载" flat={true} shade={p.accent} run={trigger} />
+        </View>
+      ) : (
+        <View role="button" accessible={true} focusable={true} onPress={trigger} pressedStyle={{ opacity: 0.72 }} style={{ paddingVertical: 6, paddingHorizontal: 12 }}>
+          <Text style={{ fontSize: 12.5, color: ash }}>{`继续下滑加载更多（${loaded()} / ${total()}）`}</Text>
+        </View>
       )}
     </View>
   );
@@ -253,16 +260,24 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
   const otherEntries = () => (gridPage() ? entries().filter((d) => d.action !== "list") : entries());
   const virtualTracks = computed(() => ["list", "likes", "daily"].includes(r()) && records().length > 0);
   const virtualGrid = computed(() => gridPage() && listEntries().length > 0);
+  const showListFooter = () => r() === "list" && records().length > 0 && (s().hasMore || s().loadMoreBusy || !!s().loadMoreErr);
+  const trackItems = (): TrackListItem[] => {
+    const items: TrackListItem[] = records().map((track, index) => ({ kind: "track", track, index }));
+    if (showListFooter()) items.push({ kind: "pagination" });
+    return items;
+  };
   const key = computed(() =>
     r() === "list" ? "list:" + s().listID : r() === "result" ? "result:" + s().filter + ":" + s().query : r()
   );
 
   let scroller: YNode | undefined;
   let visible = "";
+  let lastAutoLoadKey = "";
   effect(() => {
     const next = key();
     const y = p.offsets.get(next) || 0;
     visible = "";
+    lastAutoLoadKey = "";
     const timer = setTimeout(() => {
       if (y > 0) scroller?.scrollTo({ y, animated: false });
       visible = next;
@@ -270,25 +285,52 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
     return () => clearTimeout(timer);
   });
 
+  const maybeLoadMore = (scrollY: number) => {
+    if (r() !== "list") return;
+    const cur = s();
+    if (!cur.hasMore || cur.loadMoreBusy || !!cur.loadMoreErr) return;
+    const count = records().length;
+    if (count === 0) return;
+    const triggerY = Math.max(0, count * 65 - 1400);
+    if (scrollY < triggerY) return;
+    const loadKey = `${cur.listID || ""}:${count}`;
+    if (lastAutoLoadKey === loadKey) return;
+    lastAutoLoadKey = loadKey;
+    action("list-more", cur.listID || "");
+  };
+
   const onScroll = (e: { stale?: boolean; offset: { y: number } }) => {
     if (!e.stale && visible && visible === key()) {
+      const y = Math.max(0, e.offset.y);
       if (p.offsets.size >= 48 && !p.offsets.has(visible)) p.offsets.delete(p.offsets.keys().next().value || "");
-      p.offsets.set(visible, Math.max(0, e.offset.y));
+      p.offsets.set(visible, y);
+      maybeLoadMore(y);
     }
   };
   const onScrollEnd = (e: { offset: { y: number } }) => {
-    if (visible && visible === key()) p.offsets.set(visible, Math.max(0, e.offset.y));
+    if (visible && visible === key()) {
+      const y = Math.max(0, e.offset.y);
+      p.offsets.set(visible, y);
+      maybeLoadMore(y);
+    }
   };
 
   const listHeader = () => (
-    <View style={{ paddingTop: 14, paddingBottom: 12, gap: 12 }}>
-      <Text
-        testID="page-title"
-        role="header"
-        style={{ color: colors.paperBright, fontSize: 30, fontWeight: "600", letterSpacing: 0.4, numberOfLines: 2 }}
-      >
-        {s().playlist || meta()[0]}
-      </Text>
+    <View style={{ paddingTop: 14, paddingBottom: 12, gap: 10 }}>
+      <View style={{ gap: 4 }}>
+        <Text
+          testID="page-title"
+          role="header"
+          style={{ color: colors.paperBright, fontSize: 30, fontWeight: "600", letterSpacing: 0.4, numberOfLines: 2 }}
+        >
+          {s().playlist || meta()[0]}
+        </Text>
+        {r() === "list" && s().totalCount > 0 && (
+          <Text testID="playlist-count" style={{ fontSize: 12.5, color: ash }}>
+            {`共 ${s().totalCount} 首`}
+          </Text>
+        )}
+      </View>
       {otherEntries().length > 0 && (
         <View>
           {otherEntries().map((d, i) => (
@@ -296,11 +338,25 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
           ))}
         </View>
       )}
-      {r() === "list" && records().length > 0 && s().hasMore && (
-        <ListPagination s={s()} count={records().length} accent={col()} />
-      )}
     </View>
   );
+
+  const renderTrackItem = (item: () => TrackListItem) => {
+    const cur = item();
+    if (cur.kind === "pagination") {
+      return (
+        <ListPaginationFooter
+          s={s()}
+          count={records().length}
+          accent={col()}
+          onRetry={() => {
+            lastAutoLoadKey = "";
+          }}
+        />
+      );
+    }
+    return <Track data={cur.track} index={cur.index} current={cur.track.id === s().current} accent={col()} />;
+  };
 
   return (
     <View style={{ flex: 1 }}>
@@ -311,8 +367,8 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
               scroller = node;
             }}
             testID="page-scroll"
-            each={records()}
-            keyExtractor={(t, i) => t.id || String(i)}
+            each={trackItems()}
+            keyExtractor={(item) => (item.kind === "pagination" ? "__list-pagination__" : item.track.id || String(item.index))}
             estimatedItemSize={65}
             style={{ flex: 1 }}
             contentStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
@@ -323,7 +379,7 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
             onScrollEnd={onScrollEnd}
             header={listHeader}
           >
-            {(t, i) => <Track data={t()} index={i()} current={t().id === s().current} accent={col()} />}
+            {renderTrackItem}
           </List>
         ) : (
           <List
@@ -331,8 +387,8 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
               scroller = node;
             }}
             testID="page-scroll"
-            each={records()}
-            keyExtractor={(t, i) => t.id || String(i)}
+            each={trackItems()}
+            keyExtractor={(item) => (item.kind === "pagination" ? "__list-pagination__" : item.track.id || String(item.index))}
             estimatedItemSize={65}
             style={{ flex: 1 }}
             contentStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
@@ -341,7 +397,7 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
             onScrollEnd={onScrollEnd}
             header={listHeader}
           >
-            {(t, i) => <Track data={t()} index={i()} current={t().id === s().current} accent={col()} />}
+            {renderTrackItem}
           </List>
         )
       ) : virtualGrid() ? (

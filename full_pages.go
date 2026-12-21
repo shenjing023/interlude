@@ -332,8 +332,9 @@ func (a *nativeApp) action(kind, id string) {
 		for _, t := range m.Songs {
 			if a.canPlay(t) {
 				a.settleMessage()
-				a.setPlayContext(m.Name, m.Songs)
+				a.setPlaylistPlayContext(m)
 				a.selected = t
+				a.maybePrefetchPlaylistForPlayback(t)
 				a.playRemoteTrack(t, true, 0)
 				return
 			}
@@ -354,6 +355,7 @@ func (a *nativeApp) action(kind, id string) {
 				}
 				return
 			}
+			a.maybePrefetchPlaylistForPlayback(id)
 			a.playRemoteTrack(id, a.route != "player", 0)
 			a.refresh()
 			return

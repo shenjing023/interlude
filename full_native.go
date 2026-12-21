@@ -112,6 +112,7 @@ type nativeApp struct {
 	cache                              *audiocache.Cache
 	selected, playlist, current, query string
 	playCtxTitle                       string
+	playCtxListID                      string
 	playCtxIDs                         []string
 	filter                             string
 	problem, notice, handle            string
@@ -637,15 +638,41 @@ func (a *nativeApp) queueIsLikes() bool {
 func (a *nativeApp) isHeartbeatQueue() bool {
 	return len(a.playCtxIDs) > 0 && a.playCtxTitle == "心动模式"
 }
+const playlistPlaybackPrefetchRemaining = 10
+
 func (a *nativeApp) clearPlayContext() {
 	a.playCtxTitle = ""
+	a.playCtxListID = ""
 	a.playCtxIDs = nil
 	a.saveSession(true)
 }
 func (a *nativeApp) setPlayContext(title string, ids []string) {
 	a.playCtxTitle = strings.TrimSpace(title)
+	a.playCtxListID = ""
 	a.playCtxIDs = slices.Clone(ids)
 	a.saveSession(true)
+}
+func (a *nativeApp) setPlaylistPlayContext(m nativeCollection) {
+	a.playCtxTitle = strings.TrimSpace(m.Name)
+	a.playCtxListID = m.ID
+	a.playCtxIDs = slices.Clone(m.Songs)
+	a.saveSession(true)
+}
+func (a *nativeApp) maybePrefetchPlaylistForPlayback(trackID string) {
+	if a.playCtxListID == "" || !strings.HasPrefix(a.playCtxListID, "r:") || len(a.playCtxIDs) == 0 {
+		return
+	}
+	m, ok := a.remoteMix[a.playCtxListID]
+	if !ok || len(m.TrackIDs) <= len(m.Songs) || m.PageErr != "" {
+		return
+	}
+	idx := slices.Index(a.playCtxIDs, trackID)
+	if idx < 0 {
+		return
+	}
+	if len(a.playCtxIDs)-1-idx <= playlistPlaybackPrefetchRemaining {
+		a.fetchNeteasePlaylistMore(strings.TrimPrefix(a.playCtxListID, "r:"))
+	}
 }
 func (a *nativeApp) canPlay(id string) bool {
 	if a.sourceFor(id) == "" {
@@ -685,6 +712,7 @@ func (a *nativeApp) advance(dir int, play, ended bool) {
 				a.updatePlayer("")
 				return
 			}
+			a.maybePrefetchPlaylistForPlayback(id)
 			src := a.sourceFor(id)
 			if a.assign(id, src, play, true) {
 				a.playArb.Invalidate()
@@ -710,6 +738,7 @@ func (a *nativeApp) advance(dir int, play, ended bool) {
 		if !a.canPlay(id) {
 			continue
 		}
+		a.maybePrefetchPlaylistForPlayback(id)
 		src := a.sourceFor(id)
 		if a.assign(id, src, play, true) {
 			a.playArb.Invalidate()
@@ -739,7 +768,7 @@ func (a *nativeApp) play(id string) {
 		a.setPlayContext("每日推荐", a.remotePages["daily"])
 	case "list":
 		if m, ok := a.collection(a.playlist); ok && len(m.Songs) > 0 {
-			a.setPlayContext(m.Name, m.Songs)
+			a.setPlaylistPlayContext(m)
 		}
 	case "likes", "search", "result":
 		a.clearPlayContext()
@@ -749,6 +778,7 @@ func (a *nativeApp) play(id string) {
 		a.resumePos = 0
 	}
 	a.selected = id
+	a.maybePrefetchPlaylistForPlayback(id)
 	if a.sourceFor(id) != "" {
 		a.playRemoteTrack(id, true, 0)
 		return

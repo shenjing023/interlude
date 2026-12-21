@@ -641,7 +641,7 @@ func (a *nativeApp) fetchNeteasePlaylistMore(arg string) {
 				cur.Note = fmt.Sprintf("共 %d 首", len(cur.Songs))
 			}
 			a.remoteMix[cur.ID] = cur
-			if a.playCtxTitle == cur.Name && len(a.playCtxIDs) > 0 {
+			if (a.playCtxListID == cur.ID || (a.playCtxListID == "" && a.playCtxTitle == cur.Name)) && len(a.playCtxIDs) > 0 {
 				a.playCtxIDs = append([]string(nil), cur.Songs...)
 			}
 			a.refresh()

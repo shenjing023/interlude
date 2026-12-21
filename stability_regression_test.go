@@ -219,8 +219,10 @@ func TestPlaylistPaginationOver200Tracks(t *testing.T) {
 	if !sc.HasMore || sc.LoadedCount != 200 || sc.TotalCount != 250 {
 		t.Fatalf("expected pagination state HasMore=true Loaded=200 Total=250, got HasMore=%v Loaded=%d Total=%d", sc.HasMore, sc.LoadedCount, sc.TotalCount)
 	}
-	app.Find("id:list-pagination")
-	app.Find("id:list-load-more")
+	app.Find("id:playlist-count")
+	if len(app.Query("id:list-load-more")) != 0 {
+		t.Fatal("expected no top load-more button before scrolling or error")
+	}
 
 	// Error state propagates to LoadMoreErr while keeping pagination retryable.
 	runState(app, m, func() {
@@ -258,4 +260,52 @@ func TestPlaylistPaginationOver200Tracks(t *testing.T) {
 	if len(app.Query("id:list-pagination")) != 0 {
 		t.Fatal("expected list-pagination footer to hide once all tracks are loaded")
 	}
+}
+
+func TestPlaylistPlaybackAutoPrefetchesNearEnd(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+
+	const listID = "r:netease-pl-prefetch"
+	allIDs := make([]int64, 250)
+	firstPage := make([]string, 0, 200)
+	for i := 0; i < 250; i++ {
+		allIDs[i] = int64(600000 + i)
+	}
+
+	runState(app, m, func() {
+		for i := 0; i < 200; i++ {
+			tid := fmt.Sprintf("r:netease:%d", allIDs[i])
+			m.remoteTrack[tid] = nativeTrack{
+				ID:       tid,
+				Title:    fmt.Sprintf("歌单曲目 %03d", i+1),
+				Artist:   "测试歌手",
+				Source:   "netease",
+				Playable: true,
+			}
+			firstPage = append(firstPage, tid)
+		}
+		col := nativeCollection{
+			ID:         listID,
+			Name:       "长歌单测试",
+			TrackCount: 250,
+			TrackIDs:   allIDs,
+			Songs:      firstPage,
+		}
+		m.remoteMix[listID] = col
+		m.setPlaylistPlayContext(col)
+
+		// Playing early in the loaded queue should not trigger a prefetch.
+		m.maybePrefetchPlaylistForPlayback(firstPage[10])
+		if m.account.IsRequestBusy("netease-playlist-more", "netease-pl-prefetch") {
+			t.Fatal("did not expect prefetch when playing track 11 of 200")
+		}
+
+		// Playing within the last 10 loaded tracks should trigger background pagination.
+		m.maybePrefetchPlaylistForPlayback(firstPage[195])
+		if !m.account.IsRequestBusy("netease-playlist-more", "netease-pl-prefetch") {
+			t.Fatal("expected prefetch to trigger when playing near the end of loaded playlist")
+		}
+		// Cancel the in-flight request context immediately so tests do not hit the network.
+		m.account.Reset()
+	})
 }
