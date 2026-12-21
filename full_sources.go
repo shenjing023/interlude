@@ -428,6 +428,9 @@ func (a *nativeApp) loadFallbackCandidates(id string) {
 			rows := make([]nativeRow, 0, len(cands)+2)
 			for _, c := range cands {
 				meta := []string{c.SourceLabel}
+				if strings.TrimSpace(c.Version) != "" {
+					meta = append(meta, c.Version)
+				}
 				if strings.TrimSpace(c.Artist) != "" {
 					meta = append(meta, c.Artist)
 				}
@@ -484,6 +487,7 @@ func (a *nativeApp) playRemoteTrack(id string, openPlayer bool, advanceDir int) 
 	// "last play intent wins" holds even when switching from uncached A to cached B.
 	snap, sess := a.accountSnapshot()
 	epoch, playCtx := a.playArb.Begin(snap.Ctx)
+	a.cancelStaleCacheDownloads(id, a.nextQueueTrackID())
 	if a.tryPlayCached(id, provider, rawID, openPlayer) {
 		a.loadingPlay = false
 		a.notice = ""
@@ -558,9 +562,9 @@ func (a *nativeApp) tryPlayCached(id string, provider source.AudioSource, rawID 
 	if st, cached := a.remoteURL[id]; cached && st.url != "" && time.Now().Before(st.expires) {
 		if a.assign(id, srcKey, true, true) {
 			a.ensureLyrics(id, provider, rawID)
-			if !st.trial {
+			if !st.trial && !st.noCache {
 				a.scheduleCacheRemoteTrack(id, st.url, st.ext, st.headers)
-			} else {
+			} else if st.trial {
 				a.notice = "当前为 VIP 试听片段"
 			}
 			if openPlayer {
@@ -583,6 +587,7 @@ func (a *nativeApp) finishRemotePlay(id string, provider source.AudioSource, raw
 		quality: st.Quality,
 		headers: st.Headers,
 		trial:   st.Trial,
+		noCache: st.NoCache,
 		expires: time.Now().Add(ttl),
 	}
 	if t, exists := a.remoteTrack[id]; exists {
@@ -599,9 +604,9 @@ func (a *nativeApp) finishRemotePlay(id string, provider source.AudioSource, raw
 		return
 	}
 	a.ensureLyrics(id, provider, rawID)
-	if !st.Trial {
+	if st.CanCache() {
 		a.scheduleCacheRemoteTrack(id, st.URL, st.Ext, st.Headers)
-	} else {
+	} else if st.Trial {
 		a.notice = "当前为 VIP 试听片段"
 	}
 	if openPlayer {
@@ -692,9 +697,10 @@ func (a *nativeApp) prefetchTrack(id string) {
 				quality: st.Quality,
 				headers: st.Headers,
 				trial:   st.Trial,
+				noCache: st.NoCache,
 				expires: time.Now().Add(ttl),
 			}
-			if !st.Trial {
+			if st.CanCache() {
 				a.cacheRemoteTrack(id, st.URL, st.Ext, st.Headers)
 			}
 		})

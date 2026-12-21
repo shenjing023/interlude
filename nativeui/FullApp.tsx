@@ -1,4 +1,5 @@
 import { List, Scroll, Text, View, cleanup, computed, createAnimatedValue, effect, mount, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
+import { Input } from "nsgo/base";
 import type { CompositeAnimation, YNode } from "nsgo";
 import { action, keyboardHeight, nav, readScreen, tab } from "interlude/full";
 import type { nativeScreen, nativeTrack } from "interlude/full";
@@ -39,7 +40,7 @@ const tabs: [Glyph, string][] = [
   ["settings", "设置"],
 ];
 
-function Settings(p: { s: nativeScreen; accent: string; onClearCache: () => void }) {
+function Settings(p: { s: nativeScreen; accent: string; onClearCache: () => void; onRecoverPrefs: () => void }) {
   const general = () => p.s.rows?.filter((x) => x.action !== "theme") || [];
   return (
     <View style={{ gap: 12 }}>
@@ -60,7 +61,9 @@ function Settings(p: { s: nativeScreen; accent: string; onClearCache: () => void
                     if ((p.s.cacheCount || 0) > 0) p.onClearCache();
                     else action("clear-cache", "");
                   }
-                : undefined
+                : d.id === "prefs-recover"
+                  ? () => p.onRecoverPrefs()
+                  : undefined
             }
           />
         ))}
@@ -75,7 +78,7 @@ function Settings(p: { s: nativeScreen; accent: string; onClearCache: () => void
   );
 }
 
-function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) {
+function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void; onRecoverPrefs: () => void }) {
   const s = () => p.s;
   const route = computed(() => s().route || "home");
   const searchPage = computed(() => ["search", "result", "empty"].includes(route()));
@@ -104,7 +107,7 @@ function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) 
         </View>
       )}
       {route() === "home" && <Home s={s()} accent={p.accent} />}
-      {route() === "settings" && <Settings s={s()} accent={p.accent} onClearCache={p.onClearCache} />}
+      {route() === "settings" && <Settings s={s()} accent={p.accent} onClearCache={p.onClearCache} onRecoverPrefs={p.onRecoverPrefs} />}
       {vacant() && (
         <View testID="empty-state" style={{ gap: 9, paddingVertical: 13 }}>
           <Text style={{ fontSize: 19, color: paper, fontWeight: "600" }}>{empty()[0]}</Text>
@@ -143,7 +146,10 @@ function Body(p: { s: nativeScreen; accent: string; onClearCache: () => void }) 
   );
 }
 
-type TrackListItem = { kind: "track"; track: nativeTrack; index: number } | { kind: "pagination" };
+type TrackListItem =
+  | { kind: "track"; track: nativeTrack; index: number }
+  | { kind: "pagination" }
+  | { kind: "empty-filter" };
 
 function ListPaginationFooter(p: { s: nativeScreen; count: number; accent: string; onRetry?: () => void }) {
   const loaded = () => p.s.loadedCount || p.count;
@@ -240,7 +246,7 @@ function FloatingToast(p: { s: nativeScreen; isPlayer?: boolean }) {
   );
 }
 
-function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void }) {
+function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void; onRecoverPrefs: () => void }) {
   const s = computed(() => readScreen());
   const r = computed(() => s().route || "home");
   const col = () => tint(s().theme || "sun");
@@ -260,9 +266,27 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
   const otherEntries = () => (gridPage() ? entries().filter((d) => d.action !== "list") : entries());
   const virtualTracks = computed(() => ["list", "likes", "daily"].includes(r()) && records().length > 0);
   const virtualGrid = computed(() => gridPage() && listEntries().length > 0);
-  const showListFooter = () => r() === "list" && records().length > 0 && (s().hasMore || s().loadMoreBusy || !!s().loadMoreErr);
+  const listFilter = signal("");
+  const filterQuery = () => (r() === "list" ? listFilter().trim().toLowerCase() : "");
+  const filteredRecords = () => {
+    const all = records();
+    const q = filterQuery();
+    if (!q) return all.map((track, index) => ({ track, index }));
+    return all
+      .map((track, index) => ({ track, index }))
+      .filter(({ track }) => (track.title || "").toLowerCase().includes(q) || (track.artist || "").toLowerCase().includes(q) || (track.note || "").toLowerCase().includes(q));
+  };
+  const currentTrackIdx = () => {
+    const cur = s().current;
+    if (!cur) return -1;
+    return filteredRecords().findIndex((x) => x.track.id === cur);
+  };
+  const showListFooter = () =>
+    r() === "list" && !filterQuery() && records().length > 0 && (s().hasMore || s().loadMoreBusy || !!s().loadMoreErr);
   const trackItems = (): TrackListItem[] => {
-    const items: TrackListItem[] = records().map((track, index) => ({ kind: "track", track, index }));
+    const matched = filteredRecords();
+    const items: TrackListItem[] = matched.map(({ track, index }) => ({ kind: "track", track, index }));
+    if (filterQuery() && items.length === 0) items.push({ kind: "empty-filter" });
     if (showListFooter()) items.push({ kind: "pagination" });
     return items;
   };
@@ -271,6 +295,7 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
   );
 
   let scroller: YNode | undefined;
+  let filterInput: YNode | undefined;
   let visible = "";
   let lastAutoLoadKey = "";
   effect(() => {
@@ -278,6 +303,7 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
     const y = p.offsets.get(next) || 0;
     visible = "";
     lastAutoLoadKey = "";
+    listFilter.set("");
     const timer = setTimeout(() => {
       if (y > 0) scroller?.scrollTo({ y, animated: false });
       visible = next;
@@ -285,8 +311,14 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
     return () => clearTimeout(timer);
   });
 
+  const jumpToCurrent = () => {
+    const idx = currentTrackIdx();
+    if (idx < 0) return;
+    scroller?.scrollTo({ y: Math.max(0, idx * 65 - 120), animated: true });
+  };
+
   const maybeLoadMore = (scrollY: number) => {
-    if (r() !== "list") return;
+    if (r() !== "list" || filterQuery()) return;
     const cur = s();
     if (!cur.hasMore || cur.loadMoreBusy || !!cur.loadMoreErr) return;
     const count = records().length;
@@ -326,11 +358,66 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
           {s().playlist || meta()[0]}
         </Text>
         {r() === "list" && s().totalCount > 0 && (
-          <Text testID="playlist-count" style={{ fontSize: 12.5, color: ash }}>
-            {`共 ${s().totalCount} 首`}
-          </Text>
+          <View style={{ ...row, justifyContent: "space-between", gap: 8 }}>
+            <Text testID="playlist-count" style={{ fontSize: 12.5, color: ash }}>
+              {filterQuery()
+                ? `匹配 ${filteredRecords().length} / ${records().length} 首`
+                : `共 ${s().totalCount} 首`}
+            </Text>
+            {currentTrackIdx() >= 0 && (
+              <Btn id="locate-current" label="定位当前" flat={true} shade={col()} run={jumpToCurrent} />
+            )}
+          </View>
         )}
       </View>
+      {r() === "list" && records().length >= 15 && (
+        <View
+          style={{
+            ...row,
+            paddingLeft: 12,
+            paddingRight: 4,
+            backgroundColor: "#161B21",
+            minHeight: 42,
+            borderWidth: 1,
+            borderColor: "rgba(255,255,255,0.09)",
+            borderRadius: 14,
+          }}
+        >
+          <Icon glyph="search" size={16} tint={ash} />
+          <Input
+            testID="playlist-filter"
+            ref={(node) => {
+              filterInput = node;
+            }}
+            value={listFilter()}
+            placeholder="筛选歌单内曲目或歌手"
+            accessibilityLabel="筛选歌单内曲目或歌手"
+            onChange={({ value }) => listFilter.set(value)}
+            onSubmit={() => filterInput?.blur()}
+            maxLength={60}
+            autoCorrect={false}
+            autoCapitalize="none"
+            returnKeyType="search"
+            style={{ color: paper, backgroundColor: "#161B21", paddingHorizontal: 8, flex: 1, minHeight: 38, fontSize: 14 }}
+          />
+          {!!listFilter() && (
+            <View
+              testID="clear-playlist-filter"
+              role="button"
+              accessible={true}
+              focusable={true}
+              accessibilityLabel="清空筛选"
+              onPress={() => {
+                listFilter.set("");
+                filterInput?.blur();
+              }}
+              style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
+            >
+              <Icon glyph="close" size={15} tint={ash} />
+            </View>
+          )}
+        </View>
+      )}
       {otherEntries().length > 0 && (
         <View>
           {otherEntries().map((d, i) => (
@@ -355,6 +442,13 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
         />
       );
     }
+    if (cur.kind === "empty-filter") {
+      return (
+        <View testID="playlist-filter-empty" style={{ alignItems: "center", paddingVertical: 28 }}>
+          <Text style={{ fontSize: 13.5, color: ash }}>没有找到匹配的曲目</Text>
+        </View>
+      );
+    }
     return <Track data={cur.track} index={cur.index} current={cur.track.id === s().current} accent={col()} />;
   };
 
@@ -368,7 +462,13 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
             }}
             testID="page-scroll"
             each={trackItems()}
-            keyExtractor={(item) => (item.kind === "pagination" ? "__list-pagination__" : item.track.id || String(item.index))}
+            keyExtractor={(item) =>
+              item.kind === "pagination"
+                ? "__list-pagination__"
+                : item.kind === "empty-filter"
+                  ? "__list-empty-filter__"
+                  : item.track.id || String(item.index)
+            }
             estimatedItemSize={65}
             style={{ flex: 1 }}
             contentStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
@@ -388,7 +488,13 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
             }}
             testID="page-scroll"
             each={trackItems()}
-            keyExtractor={(item) => (item.kind === "pagination" ? "__list-pagination__" : item.track.id || String(item.index))}
+            keyExtractor={(item) =>
+              item.kind === "pagination"
+                ? "__list-pagination__"
+                : item.kind === "empty-filter"
+                  ? "__list-empty-filter__"
+                  : item.track.id || String(item.index)
+            }
             estimatedItemSize={65}
             style={{ flex: 1 }}
             contentStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
@@ -450,7 +556,7 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
               {s().playlist || meta()[0]}
             </Text>
           </View>
-          <Body s={s()} accent={col()} onClearCache={p.onClearCache} />
+          <Body s={s()} accent={col()} onClearCache={p.onClearCache} onRecoverPrefs={p.onRecoverPrefs} />
         </Scroll>
       ) : (
         <Scroll
@@ -475,7 +581,7 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void 
             </View>
           )}
           {r() === "home" && <View style={{ height: 6 }} />}
-          <Body s={s()} accent={col()} onClearCache={p.onClearCache} />
+          <Body s={s()} accent={col()} onClearCache={p.onClearCache} onRecoverPrefs={p.onRecoverPrefs} />
         </Scroll>
       )}
     </View>
@@ -493,7 +599,7 @@ function routeDepth(route: string): number {
   return 0;
 }
 
-function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; fromPlayer?: boolean }) {
+function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; onRecoverPrefs: () => void; fromPlayer?: boolean }) {
   const s = computed(() => readScreen());
   const r = computed(() => s().route || "home");
   const searchPage = computed(() => ["search", "result", "empty"].includes(r()));
@@ -619,7 +725,7 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; from
       </View>
 
       <View style={{ flex: 1, opacity: pageOp, transform: [{ translateX: pageX }, { scale: pageScale }] }}>
-        {searchPage() ? <SearchPane /> : <PageScroll offsets={p.offsets} onClearCache={p.onClearCache} />}
+        {searchPage() ? <SearchPane /> : <PageScroll offsets={p.offsets} onClearCache={p.onClearCache} onRecoverPrefs={p.onRecoverPrefs} />}
       </View>
 
       {kb() <= 0 && <MiniPlayer s={s()} accent={col()} />}
@@ -729,8 +835,8 @@ function App() {
     });
   });
 
-  const confirmKind = signal<"" | "cache">("");
-  const confirmMounted = signal<"" | "cache">("");
+  const confirmKind = signal<"" | "cache" | "prefs-recover">("");
+  const confirmMounted = signal<"" | "cache" | "prefs-recover">("");
   const confirmAnim = createAnimatedValue(0);
   let confirmRun: CompositeAnimation | null = null;
   let confirmSeq = 0;
@@ -772,7 +878,12 @@ function App() {
             leftHand={!!screen().leftHand}
           />
         ) : (
-          <Shell offsets={offsets} onClearCache={() => confirmKind.set("cache")} fromPlayer={returnedFromPlayer} />
+          <Shell
+            offsets={offsets}
+            onClearCache={() => confirmKind.set("cache")}
+            onRecoverPrefs={() => confirmKind.set("prefs-recover")}
+            fromPlayer={returnedFromPlayer}
+          />
         )}
         {!!sheetMounted() && (
           <SheetOverlay
@@ -804,6 +915,21 @@ function App() {
             onConfirm={() => {
               confirmKind.set("");
               action("clear-cache", "");
+            }}
+          />
+        )}
+        {confirmMounted() === "prefs-recover" && (
+          <ConfirmDialog
+            idPrefix="prefs-recover"
+            title="恢复本地配置"
+            body="原配置文件异常，将先备份为 .bak 文件并重建可写配置，之后即可正常保存收藏与偏好设置。"
+            confirmLabel="备份并恢复"
+            anim={confirmAnim}
+            open={confirmKind() === "prefs-recover"}
+            onCancel={() => confirmKind.set("")}
+            onConfirm={() => {
+              confirmKind.set("");
+              action("prefs-recover", "");
             }}
           />
         )}

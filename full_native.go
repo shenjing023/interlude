@@ -2,12 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"math"
-	"math/rand/v2"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -98,78 +94,72 @@ type nativePrefs struct {
 	SearchHistory []string
 	Fallbacks     map[string]string `json:"fallbacks,omitempty"`
 }
+
+type searchState struct {
+	query         string
+	filter        string
+	searchEpoch   uint64
+	searchRows    []nativeTrack
+	searchPending int
+	searchErrs    []string
+	searchBusy    bool
+}
+
+type fallbackState struct {
+	fallbackEpoch uint64
+	fallbackFor   string
+	fallbackBusy  bool
+	fallbackRows  []nativeRow
+}
+
+type heartState struct {
+	heartEpoch      uint64
+	heartBusy       bool
+	heartPlaylistID string
+	heartPrevTitle  string
+	heartPrevIDs    []string
+}
+
+type authState struct {
+	accountEpoch                     uint64
+	sessionMu                        sync.RWMutex
+	ncmSession                       netease.Session
+	ncmPath                          string
+	secretStore                      core.Secrets
+	authStatus, authKey, authURL, qr string
+	authExpires                      time.Time
+	authBusy, pollBusy               bool
+}
+
 type nativeApp struct {
-	cx                                 *core.Scope
-	p                                  *controller
-	screen                             *core.Signal[*nativeScreen]
-	player                             *core.Signal[*nativePlayback]
-	path, sessionPath, route, theme    string
-	nav                                []nativeLocation
-	message                            *feedback
-	pending                            *pendingFavorite
-	prompt                             int
-	prefs                              nativePrefs
-	cache                              *audiocache.Cache
-	selected, playlist, current, query string
-	playCtxTitle                       string
-	playCtxListID                      string
-	playCtxIDs                         []string
-	filter                             string
-	problem, notice, handle            string
-	sheet                              string
-	playErr, retriedTrackID            string
-	loadingPlay, wasPlaying            bool
-	resumeTrackID                      string
-	resumePos                          time.Duration
-	lastSessionSave                    time.Time
-	lastSavedTrack                     string
-	lastSavedPosSec                    float64
-	searchEpoch, accountEpoch          uint64
-	playArb                            state.PlayArbiter
-	account                            *state.AccountScope
-	prefsProtected                     bool
-	heartEpoch                         uint64
-	heartBusy                          bool
-	heartPlaylistID                    string
-	heartPrevTitle                     string
-	heartPrevIDs                       []string
-	fallbackEpoch                      uint64
-	fallbackFor                        string
-	fallbackBusy                       bool
-	fallbackRows                       []nativeRow
-	searchRows                         []nativeTrack
-	searchPending                      int
-	searchErrs                         []string
-	searchBusy                         bool
-	likedSet                           map[string]struct{}
-	likedPtr                           *string
-	likedLen                           int
-	savedMap                           map[string]nativeTrack
-	savedPtr                           *nativeTrack
-	savedLen                           int
-	searchCache                        map[string]cachedSearchResult
-	accountCache                       map[string]time.Time
-	prefetchInFlight                   map[string]bool
-	prefetchTimer                      *time.Timer
-	remoteTrack                        map[string]nativeTrack
-	remoteMix                          map[string]nativeCollection
-	remotePages                        map[string][]string
-	remoteURL                          map[string]cachedNeteaseStream
-	remoteLyrics                       map[string][]nativeLyric
-	lyricsLoading                      map[string]bool
-	sources                            *source.Registry
-	ncm                                *netease.Client
-	bili                               *bilibili.Client
-	yt                                 *youtube.Client
-	sessionMu                          sync.RWMutex
-	ncmSession                         netease.Session
-	ncmPath                            string
-	secretStore                        core.Secrets
-	ctx                                context.Context
-	cancel                             context.CancelFunc
-	authStatus, authKey, authURL, qr   string
-	authExpires                        time.Time
-	authBusy, pollBusy                 bool
+	cx                           *core.Scope
+	p                            *controller
+	screen                       *core.Signal[*nativeScreen]
+	player                       *core.Signal[*nativePlayback]
+	sessionPath, route, theme    string
+	nav                          []nativeLocation
+	message                      *feedback
+	pending                      *pendingFavorite
+	prompt                       int
+	selected, playlist, current  string
+	problem, notice, handle      string
+	sheet                        string
+	playArb                      state.PlayArbiter
+	account                      *state.AccountScope
+	sources                      *source.Registry
+	ncm                          *netease.Client
+	bili                         *bilibili.Client
+	yt                           *youtube.Client
+	ctx                          context.Context
+	cancel                       context.CancelFunc
+
+	prefsState
+	queueState
+	cacheState
+	searchState
+	fallbackState
+	heartState
+	authState
 }
 
 func fullRoot(cx *core.Scope) core.Node {
@@ -182,8 +172,18 @@ func fullRoot(cx *core.Scope) core.Node {
 	})
 	return node
 }
+
 func newNativeApp(cx *core.Scope) *nativeApp {
-	a := &nativeApp{cx: cx, route: "home", filter: "all", likedSet: map[string]struct{}{}, savedMap: map[string]nativeTrack{}, searchCache: map[string]cachedSearchResult{}, accountCache: map[string]time.Time{}, prefetchInFlight: map[string]bool{}, remoteTrack: map[string]nativeTrack{}, remoteMix: map[string]nativeCollection{}, remotePages: map[string][]string{}, remoteURL: map[string]cachedNeteaseStream{}, remoteLyrics: map[string][]nativeLyric{}, lyricsLoading: map[string]bool{}, ncm: netease.NewClient(), bili: bilibili.NewClient(), yt: youtube.NewClient()}
+	a := &nativeApp{
+		cx:          cx,
+		route:       "home",
+		ncm:         netease.NewClient(),
+		bili:        bilibili.NewClient(),
+		yt:          youtube.NewClient(),
+		prefsState:  newPrefsState(),
+		cacheState:  newCacheState(),
+		searchState: searchState{filter: "all"},
+	}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.account = state.NewAccountScope(a.ctx, 0)
 	a.sources = source.NewRegistry(
@@ -219,6 +219,7 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 		if a.prefetchTimer != nil {
 			a.prefetchTimer.Stop()
 		}
+		a.cancelAllCacheDownloads()
 		a.saveSession(true)
 		a.closeEdits()
 		a.playArb.Close()
@@ -242,6 +243,7 @@ func newNativeApp(cx *core.Scope) *nativeApp {
 	a.refresh()
 	return a
 }
+
 func (a *nativeApp) currentSession() netease.Session {
 	a.sessionMu.RLock()
 	defer a.sessionMu.RUnlock()
@@ -264,6 +266,7 @@ func (a *nativeApp) resetAccountScope(s netease.Session) state.SessionSnapshot {
 		a.prefetchTimer.Stop()
 		a.prefetchTimer = nil
 	}
+	a.cancelAllCacheDownloads()
 	clear(a.prefetchInFlight)
 	clear(a.lyricsLoading)
 	a.searchEpoch++
@@ -274,49 +277,6 @@ func (a *nativeApp) resetAccountScope(s netease.Session) state.SessionSnapshot {
 		return a.account.Snapshot()
 	}
 	return a.account.Reset(a.ctx, s.UserID)
-}
-func (a *nativeApp) loadPrefs(path string) (bool, error) {
-	if path == "" {
-		return false, nil
-	}
-	saved, existed, err := state.ReadFile(path)
-	if err != nil {
-		a.prefsProtected = true
-		a.problem = "配置文件读取失败，已保留原文件，请检查后恢复"
-		return existed, err
-	}
-	if len(saved.Prefs) > 0 {
-		var loaded nativePrefs
-		if err := json.Unmarshal(saved.Prefs, &loaded); err != nil {
-			a.prefsProtected = true
-			a.problem = "配置文件解析失败，已保留原文件，请检查后恢复"
-			return true, err
-		}
-		a.prefs = loaded
-	}
-	return existed, nil
-}
-func (a *nativeApp) save() bool {
-	if a.path == "" {
-		return true
-	}
-	if a.prefsProtected {
-		a.notice = "原配置文件异常，已保留原文件，暂不覆盖写入"
-		return false
-	}
-	b, err := json.Marshal(a.prefs)
-	if err == nil && !state.ValidPrefs(b) {
-		a.notice = "本地存储空间已满，未保存更改"
-		return false
-	}
-	if err == nil {
-		err = state.Write(a.path, state.Local{Prefs: b})
-	}
-	if err != nil {
-		a.notice = "无法写入本地存储，请检查可用空间"
-		return false
-	}
-	return true
 }
 
 func (a *nativeApp) openSheet(name string) {
@@ -405,45 +365,6 @@ func (a *nativeApp) track(id string) (nativeTrack, bool) {
 	t, ok := a.rawTrack(id)
 	return a.displayTrack(t), ok
 }
-func (a *nativeApp) rebuildPrefIndex() {
-	likes := make(map[string]struct{}, len(a.prefs.Likes))
-	for _, id := range a.prefs.Likes {
-		likes[id] = struct{}{}
-	}
-	saved := make(map[string]nativeTrack, len(a.prefs.Saved))
-	for _, t := range a.prefs.Saved {
-		if t.ID != "" {
-			saved[t.ID] = t
-		}
-	}
-	a.likedSet = likes
-	a.likedLen = len(a.prefs.Likes)
-	if a.likedLen > 0 {
-		a.likedPtr = &a.prefs.Likes[0]
-	} else {
-		a.likedPtr = nil
-	}
-	a.savedMap = saved
-	a.savedLen = len(a.prefs.Saved)
-	if a.savedLen > 0 {
-		a.savedPtr = &a.prefs.Saved[0]
-	} else {
-		a.savedPtr = nil
-	}
-}
-func (a *nativeApp) ensurePrefIndex() {
-	var lp *string
-	if len(a.prefs.Likes) > 0 {
-		lp = &a.prefs.Likes[0]
-	}
-	var sp *nativeTrack
-	if len(a.prefs.Saved) > 0 {
-		sp = &a.prefs.Saved[0]
-	}
-	if lp != a.likedPtr || len(a.prefs.Likes) != a.likedLen || sp != a.savedPtr || len(a.prefs.Saved) != a.savedLen {
-		a.rebuildPrefIndex()
-	}
-}
 func (a *nativeApp) rawTrack(id string) (nativeTrack, bool) {
 	a.ensurePrefIndex()
 	if t, ok := a.remoteTrack[id]; ok {
@@ -465,112 +386,6 @@ func (a *nativeApp) tracks(ids []string) []nativeTrack {
 	}
 	return r
 }
-func (a *nativeApp) asset(id, provider string) (uri, ext string, headers map[string]string, ok bool) {
-	if provider == "" || a.sourceFor(id) != provider {
-		return "", "", nil, false
-	}
-	if a.cache != nil {
-		if p, ok := a.cache.Path(id); ok {
-			return p, "", nil, true
-		}
-	}
-	st, ok := a.remoteURL[id]
-	if !ok || st.url == "" || !time.Now().Before(st.expires) {
-		return "", "", nil, false
-	}
-	return st.url, st.ext, st.headers, true
-}
-func (a *nativeApp) assign(id, source string, play, record bool) bool {
-	t, ok := a.track(id)
-	if !ok {
-		return false
-	}
-	uri, ext, headers, ok := a.asset(id, source)
-	if !ok {
-		return false
-	}
-	if id != a.current {
-		a.retriedTrackID = ""
-	}
-	if id != a.current || a.p.nativeItem == nil || a.p.nativeItem.uri != uri {
-		startPos := time.Duration(0)
-		if id == a.resumeTrackID && a.resumePos > 0 {
-			startPos = a.resumePos
-		}
-		a.resumeTrackID = ""
-		a.resumePos = 0
-		a.p.closePlayer()
-		a.p.position = startPos
-		a.p.nativeItem = &playbackItem{uri: uri, title: t.Title, artist: t.Artist, album: "间奏", ext: ext, headers: headers, duration: time.Duration(t.Seconds) * time.Second}
-	}
-	a.playErr = ""
-	a.current = id
-	a.p.set(play)
-	a.p.publish()
-	a.updatePlayer("")
-	a.saveSession(true)
-	return true
-}
-func (a *nativeApp) updatePlayer(problem string) {
-	if problem != "" {
-		if a.current != "" && a.sourceFor(a.current) != "" && a.retriedTrackID != a.current {
-			if a.p.nativeItem == nil || strings.HasPrefix(a.p.nativeItem.uri, "http") {
-				a.retriedTrackID = a.current
-				delete(a.remoteURL, a.current)
-				a.playRemoteTrack(a.current, false, 0)
-				return
-			}
-		}
-		a.playErr = "无法播放这首音频"
-	} else if a.p.playing && a.p.position > 0 && a.retriedTrackID == a.current {
-		a.retriedTrackID = ""
-	}
-	t, _ := a.track(a.current)
-	if q := a.remoteURL[a.current].quality; q != "" && !strings.Contains(t.Note, q) {
-		if t.Note != "" {
-			t.Note = t.Note + " · " + q
-		} else {
-			t.Note = q
-		}
-	}
-	var lyrics []nativeLyric
-	if strings.HasPrefix(a.current, "r:netease:") {
-		lyrics = a.remoteLyrics[a.current]
-	}
-	loading := a.loadingPlay || (a.p.playing && a.p.buffering)
-	dur := a.p.activeDuration().Seconds()
-	if dur <= 0 && t.Seconds > 0 {
-		dur = float64(t.Seconds)
-	}
-	a.player.Set(&nativePlayback{Track: t, Position: a.p.position.Seconds(), Duration: dur, Playing: a.p.playing, Loading: loading, LyricsLoading: a.lyricsLoading[a.current], PlayMode: a.playMode(), Lyrics: lyrics, Problem: a.playErr})
-	if a.wasPlaying && !a.p.playing {
-		a.saveSession(true)
-	} else if a.p.playing && a.current != "" {
-		a.saveSession(false)
-	}
-	a.wasPlaying = a.p.playing
-}
-func (a *nativeApp) playMode() string {
-	switch a.prefs.PlayMode {
-	case "single", "shuffle":
-		return a.prefs.PlayMode
-	default:
-		return "loop"
-	}
-}
-func (a *nativeApp) cyclePlayMode() {
-	switch a.playMode() {
-	case "loop":
-		a.prefs.PlayMode = "single"
-	case "single":
-		a.prefs.PlayMode = "shuffle"
-	default:
-		a.prefs.PlayMode = "loop"
-	}
-	a.save()
-	a.updatePlayer("")
-	a.refresh()
-}
 func (a *nativeApp) sourceFor(id string) string {
 	srcKey, _, ok := source.ParseID(id)
 	if !ok {
@@ -582,233 +397,6 @@ func (a *nativeApp) sourceFor(id string) string {
 		}
 	}
 	return ""
-}
-
-func (a *nativeApp) pruneRemoteCaches() {
-	const maxRemoteTracks = 600
-	if len(a.remoteTrack) <= maxRemoteTracks {
-		return
-	}
-	keep := make(map[string]struct{}, len(a.prefs.Likes)+len(a.playCtxIDs)+len(a.searchRows)+32)
-	if a.current != "" {
-		keep[a.current] = struct{}{}
-	}
-	for _, id := range a.prefs.Likes {
-		keep[id] = struct{}{}
-	}
-	for _, id := range a.playCtxIDs {
-		keep[id] = struct{}{}
-	}
-	for _, t := range a.searchRows {
-		keep[t.ID] = struct{}{}
-	}
-	for _, ids := range a.remotePages {
-		for _, id := range ids {
-			keep[id] = struct{}{}
-		}
-	}
-	if m, ok := a.remoteMix[a.playlist]; ok {
-		for _, id := range m.Songs {
-			keep[id] = struct{}{}
-		}
-	}
-	for id := range a.remoteTrack {
-		if _, ok := keep[id]; !ok {
-			delete(a.remoteTrack, id)
-			delete(a.remoteLyrics, id)
-			delete(a.remoteURL, id)
-		}
-	}
-}
-func (a *nativeApp) queueIDs() []string {
-	if len(a.playCtxIDs) > 0 {
-		return a.playCtxIDs
-	}
-	return a.likeIDs()
-}
-func (a *nativeApp) queueTitle() string {
-	if len(a.playCtxIDs) > 0 && a.playCtxTitle != "" {
-		return a.playCtxTitle
-	}
-	return "我喜欢的音乐"
-}
-func (a *nativeApp) queueIsLikes() bool {
-	return len(a.playCtxIDs) == 0
-}
-func (a *nativeApp) isHeartbeatQueue() bool {
-	return len(a.playCtxIDs) > 0 && a.playCtxTitle == "心动模式"
-}
-const playlistPlaybackPrefetchRemaining = 10
-
-func (a *nativeApp) clearPlayContext() {
-	a.playCtxTitle = ""
-	a.playCtxListID = ""
-	a.playCtxIDs = nil
-	a.saveSession(true)
-}
-func (a *nativeApp) setPlayContext(title string, ids []string) {
-	a.playCtxTitle = strings.TrimSpace(title)
-	a.playCtxListID = ""
-	a.playCtxIDs = slices.Clone(ids)
-	a.saveSession(true)
-}
-func (a *nativeApp) setPlaylistPlayContext(m nativeCollection) {
-	a.playCtxTitle = strings.TrimSpace(m.Name)
-	a.playCtxListID = m.ID
-	a.playCtxIDs = slices.Clone(m.Songs)
-	a.saveSession(true)
-}
-func (a *nativeApp) maybePrefetchPlaylistForPlayback(trackID string) {
-	if a.playCtxListID == "" || !strings.HasPrefix(a.playCtxListID, "r:") || len(a.playCtxIDs) == 0 {
-		return
-	}
-	m, ok := a.remoteMix[a.playCtxListID]
-	if !ok || len(m.TrackIDs) <= len(m.Songs) || m.PageErr != "" {
-		return
-	}
-	idx := slices.Index(a.playCtxIDs, trackID)
-	if idx < 0 {
-		return
-	}
-	if len(a.playCtxIDs)-1-idx <= playlistPlaybackPrefetchRemaining {
-		a.fetchNeteasePlaylistMore(strings.TrimPrefix(a.playCtxListID, "r:"))
-	}
-}
-func (a *nativeApp) canPlay(id string) bool {
-	if a.sourceFor(id) == "" {
-		return false
-	}
-	if a.pinnedFallback(id) != "" {
-		return true
-	}
-	if t, ok := a.track(id); ok && !t.Playable {
-		return false
-	}
-	return true
-}
-func (a *nativeApp) advance(dir int, play, ended bool) {
-	if ended && a.playMode() == "single" {
-		a.p.rewindSelected(play, true)
-		a.updatePlayer("")
-		return
-	}
-	queue := a.queueIDs()
-	if len(queue) == 0 {
-		a.p.set(false)
-		a.updatePlayer("")
-		return
-	}
-	if a.playMode() == "shuffle" {
-		candidates := make([]string, 0, len(queue))
-		for _, id := range queue {
-			if (id != a.current || len(queue) == 1) && a.canPlay(id) {
-				candidates = append(candidates, id)
-			}
-		}
-		if len(candidates) > 0 {
-			id := candidates[rand.IntN(len(candidates))]
-			if id == a.current {
-				a.p.rewindSelected(play, ended)
-				a.updatePlayer("")
-				return
-			}
-			a.maybePrefetchPlaylistForPlayback(id)
-			src := a.sourceFor(id)
-			if a.assign(id, src, play, true) {
-				a.playArb.Invalidate()
-				a.loadingPlay = false
-				a.notice = ""
-				a.ensureLyricsFor(id)
-				a.refresh()
-				return
-			}
-			a.playRemoteTrack(id, false, dir)
-			return
-		}
-	}
-	at := slices.Index(queue, a.current)
-	for n := 0; n < len(queue); n++ {
-		at = nextIndex(at, dir, len(queue))
-		id := queue[at]
-		if id == a.current {
-			a.p.rewindSelected(play, ended)
-			a.updatePlayer("")
-			return
-		}
-		if !a.canPlay(id) {
-			continue
-		}
-		a.maybePrefetchPlaylistForPlayback(id)
-		src := a.sourceFor(id)
-		if a.assign(id, src, play, true) {
-			a.playArb.Invalidate()
-			a.loadingPlay = false
-			a.notice = ""
-			a.ensureLyricsFor(id)
-			a.refresh()
-			return
-		}
-		a.playRemoteTrack(id, false, dir)
-		return
-	}
-	a.p.set(false)
-	a.updatePlayer("")
-}
-func (a *nativeApp) play(id string) {
-	t, ok := a.track(id)
-	if !ok {
-		return
-	}
-	if !t.Playable && a.pinnedFallback(id) == "" {
-		a.inform("该曲目暂无网易云版权，可在「更多」中切换替代音源", nil, nil)
-		return
-	}
-	switch a.route {
-	case "daily":
-		a.setPlayContext("每日推荐", a.remotePages["daily"])
-	case "list":
-		if m, ok := a.collection(a.playlist); ok && len(m.Songs) > 0 {
-			a.setPlaylistPlayContext(m)
-		}
-	case "likes", "search", "result":
-		a.clearPlayContext()
-	}
-	if id != a.current {
-		a.resumeTrackID = ""
-		a.resumePos = 0
-	}
-	a.selected = id
-	a.maybePrefetchPlaylistForPlayback(id)
-	if a.sourceFor(id) != "" {
-		a.playRemoteTrack(id, true, 0)
-		return
-	}
-	a.fail("暂不支持播放该曲目")
-}
-func (a *nativeApp) seek(f float64) {
-	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > 1 {
-		return
-	}
-	dur := a.p.activeDuration()
-	if dur <= 0 && a.current != "" {
-		if t, ok := a.track(a.current); ok && t.Seconds > 0 {
-			dur = time.Duration(t.Seconds) * time.Second
-		}
-	}
-	if dur <= 0 {
-		return
-	}
-	pos := time.Duration(f * float64(dur))
-	if a.p.nativeItem == nil && a.current != "" {
-		a.p.position = pos
-		a.resumeTrackID = a.current
-		a.resumePos = pos
-		a.updatePlayer("")
-		a.saveSession(true)
-		return
-	}
-	a.p.media(core.MediaCommand{Kind: core.MediaSeek, Position: pos})
-	a.saveSession(true)
 }
 
 func init() {

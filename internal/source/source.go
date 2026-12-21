@@ -16,6 +16,7 @@ type Track struct {
 	Artist   string
 	Note     string
 	Source   string
+	Version  string // optional version cue such as "Live", "翻唱", "伴奏", "Remix"
 	CoverURL string
 	Seconds  int
 	Playable bool
@@ -31,6 +32,12 @@ type Stream struct {
 	Duration int
 	TTL      time.Duration
 	Trial    bool
+	NoCache  bool
+}
+
+// CanCache reports whether the resolved stream is eligible for offline disk caching.
+func (s Stream) CanCache() bool {
+	return !s.Trial && !s.NoCache
 }
 
 // LyricLine is a timestamped lyric line (Time < 0 when untimed).

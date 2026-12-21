@@ -15,24 +15,27 @@ func TestPlaybackSessionSaveAndRestore(t *testing.T) {
 	app := &nativeApp{
 		sessionPath: sessPath,
 		p:           &controller{position: 83 * time.Second},
-		likedSet:    map[string]struct{}{},
-		savedMap:    map[string]nativeTrack{},
-		remoteTrack: map[string]nativeTrack{
-			"r:netease:1": {ID: "r:netease:1", Title: "晴天", Artist: "周杰伦", Seconds: 269, Source: "netease", Playable: true},
-			"r:netease:2": {ID: "r:netease:2", Title: "七里香", Artist: "周杰伦", Seconds: 299, Source: "netease", Playable: true},
+		current:     "r:netease:1",
+		prefsState:  newPrefsState(),
+		cacheState: cacheState{
+			remoteTrack: map[string]nativeTrack{
+				"r:netease:1": {ID: "r:netease:1", Title: "晴天", Artist: "周杰伦", Seconds: 269, Source: "netease", Playable: true},
+				"r:netease:2": {ID: "r:netease:2", Title: "七里香", Artist: "周杰伦", Seconds: 299, Source: "netease", Playable: true},
+			},
 		},
-		current:      "r:netease:1",
-		playCtxTitle: "每日推荐",
-		playCtxIDs:   []string{"r:netease:1", "r:netease:2"},
+		queueState: queueState{
+			playCtxTitle:  "每日推荐",
+			playCtxListID: "r:123456",
+			playCtxIDs:    []string{"r:netease:1", "r:netease:2"},
+		},
 	}
 	app.saveSession(true)
 
 	restored := &nativeApp{
 		sessionPath: sessPath,
 		p:           &controller{},
-		likedSet:    map[string]struct{}{},
-		savedMap:    map[string]nativeTrack{},
-		remoteTrack: map[string]nativeTrack{},
+		prefsState:  newPrefsState(),
+		cacheState:  cacheState{remoteTrack: map[string]nativeTrack{}},
 	}
 	restored.restoreSession()
 
@@ -41,6 +44,9 @@ func TestPlaybackSessionSaveAndRestore(t *testing.T) {
 	}
 	if restored.playCtxTitle != "每日推荐" {
 		t.Fatalf("playCtxTitle = %q, want 每日推荐", restored.playCtxTitle)
+	}
+	if restored.playCtxListID != "r:123456" {
+		t.Fatalf("playCtxListID = %q, want r:123456", restored.playCtxListID)
 	}
 	if len(restored.playCtxIDs) != 2 || restored.playCtxIDs[1] != "r:netease:2" {
 		t.Fatalf("playCtxIDs = %v, want [r:netease:1 r:netease:2]", restored.playCtxIDs)
@@ -69,9 +75,8 @@ func TestPlaybackSessionNearEndResetsPosition(t *testing.T) {
 	restored := &nativeApp{
 		sessionPath: sessPath,
 		p:           &controller{},
-		likedSet:    map[string]struct{}{},
-		savedMap:    map[string]nativeTrack{},
-		remoteTrack: map[string]nativeTrack{},
+		prefsState:  newPrefsState(),
+		cacheState:  cacheState{remoteTrack: map[string]nativeTrack{}},
 	}
 	restored.restoreSession()
 
@@ -99,16 +104,18 @@ func TestPlaybackSessionLikesQueueSyncsWithLatestLikes(t *testing.T) {
 	restored := &nativeApp{
 		sessionPath: sessPath,
 		p:           &controller{},
-		prefs: nativePrefs{
-			Likes: []string{"r:netease:10", "r:netease:11"},
-			Saved: []nativeTrack{
-				{ID: "r:netease:10", Title: "最新歌名", Seconds: 210, Source: "netease", Playable: true},
-				{ID: "r:netease:11", Title: "新收藏", Seconds: 180, Source: "netease", Playable: true},
+		prefsState: prefsState{
+			prefs: nativePrefs{
+				Likes: []string{"r:netease:10", "r:netease:11"},
+				Saved: []nativeTrack{
+					{ID: "r:netease:10", Title: "最新歌名", Seconds: 210, Source: "netease", Playable: true},
+					{ID: "r:netease:11", Title: "新收藏", Seconds: 180, Source: "netease", Playable: true},
+				},
 			},
+			likedSet: map[string]struct{}{},
+			savedMap: map[string]nativeTrack{},
 		},
-		likedSet:    map[string]struct{}{},
-		savedMap:    map[string]nativeTrack{},
-		remoteTrack: map[string]nativeTrack{},
+		cacheState: cacheState{remoteTrack: map[string]nativeTrack{}},
 	}
 	restored.rebuildPrefIndex()
 	restored.restoreSession()
@@ -145,9 +152,8 @@ func TestPlaybackSessionCorruptFileIgnored(t *testing.T) {
 	restored := &nativeApp{
 		sessionPath: sessPath,
 		p:           &controller{},
-		likedSet:    map[string]struct{}{},
-		savedMap:    map[string]nativeTrack{},
-		remoteTrack: map[string]nativeTrack{},
+		prefsState:  newPrefsState(),
+		cacheState:  cacheState{remoteTrack: map[string]nativeTrack{}},
 	}
 	restored.restoreSession()
 

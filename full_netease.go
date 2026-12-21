@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +30,7 @@ type cachedNeteaseStream struct {
 	quality string
 	headers map[string]string
 	trial   bool
+	noCache bool
 	expires time.Time
 }
 
@@ -539,6 +542,16 @@ func (a *nativeApp) fetchNeteaseAccount(kind, arg string) {
 				}
 				m.Songs = ids
 				a.remoteMix[m.ID] = m
+				a.touchRemoteMix(m.ID)
+				if a.playCtxListID == m.ID && len(a.playCtxIDs) > 0 {
+					if a.current == "" || slices.Contains(m.Songs, a.current) {
+						a.playCtxIDs = append([]string(nil), m.Songs...)
+					}
+					if len(m.TrackIDs) > len(m.Songs) && a.current != "" {
+						a.maybePrefetchPlaylistForPlayback(a.current)
+					}
+				}
+				a.pruneRemoteCaches()
 			}
 			a.refresh()
 		})
@@ -641,9 +654,11 @@ func (a *nativeApp) fetchNeteasePlaylistMore(arg string) {
 				cur.Note = fmt.Sprintf("共 %d 首", len(cur.Songs))
 			}
 			a.remoteMix[cur.ID] = cur
+			a.touchRemoteMix(cur.ID)
 			if (a.playCtxListID == cur.ID || (a.playCtxListID == "" && a.playCtxTitle == cur.Name)) && len(a.playCtxIDs) > 0 {
 				a.playCtxIDs = append([]string(nil), cur.Songs...)
 			}
+			a.pruneRemoteCaches()
 			a.refresh()
 		})
 	}()
@@ -924,16 +939,30 @@ func (a *nativeApp) scheduleCacheRemoteTrack(id, rawURL, ext string, headers map
 		a.cacheRemoteTrackWithSnapshot(snap, id, rawURL, ext, headers)
 		return
 	}
+	if a.cacheTimers == nil {
+		a.cacheTimers = map[string]*time.Timer{}
+	}
+	if old := a.cacheTimers[id]; old != nil {
+		old.Stop()
+	}
 	// Delay background caching briefly for header-authenticated streams (e.g. Bilibili CDN)
 	// so the downloader does not contend with the player's initial connection.
-	time.AfterFunc(2500*time.Millisecond, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(2500*time.Millisecond, func() {
 		a.cx.Post(func() {
+			if cur, ok := a.cacheTimers[id]; ok && cur == timer {
+				delete(a.cacheTimers, id)
+			}
 			if !a.account.Matches(snap) || a.cache == nil || a.cache.Has(id) {
+				return
+			}
+			if a.current != id && a.nextQueueTrackID() != id {
 				return
 			}
 			a.cacheRemoteTrackWithSnapshot(snap, id, rawURL, ext, headers)
 		})
 	})
+	a.cacheTimers[id] = timer
 }
 
 func (a *nativeApp) cacheRemoteTrack(id, rawURL, ext string, headers map[string]string) {
@@ -945,14 +974,40 @@ func (a *nativeApp) cacheRemoteTrackWithSnapshot(snap accountSessionSnapshot, id
 	if a.cache == nil || id == "" || rawURL == "" {
 		return
 	}
+	if a.cacheTasks == nil {
+		a.cacheTasks = map[string]activeCacheTask{}
+	}
+	if _, busy := a.cacheTasks[id]; busy {
+		return
+	}
+	if a.cacheSem == nil {
+		a.cacheSem = make(chan struct{}, maxConcurrentCacheDownloads)
+	}
+	dlCtx, cancel := context.WithCancel(snap.Ctx)
+	a.cacheTaskSeq++
+	seq := a.cacheTaskSeq
+	a.cacheTasks[id] = activeCacheTask{cancel: cancel, seq: seq}
+	sem := a.cacheSem
 	keep := a.current
 	go func() {
-		p, err := a.cache.DownloadWithHeaders(snap.Ctx, nil, id, rawURL, ext, keep, headers)
+		defer cancel()
+		defer a.cx.Post(func() {
+			if cur, ok := a.cacheTasks[id]; ok && cur.seq == seq {
+				delete(a.cacheTasks, id)
+			}
+		})
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		case <-dlCtx.Done():
+			return
+		}
+		p, err := a.cache.DownloadWithHeaders(dlCtx, nil, id, rawURL, ext, keep, headers)
 		if err != nil || p == "" {
 			return
 		}
 		a.cx.Post(func() {
-			if !a.account.Matches(snap) {
+			if !a.account.Matches(snap) || dlCtx.Err() != nil {
 				return
 			}
 			// If the active track is still stuck buffering or errored out on the remote stream,

@@ -228,18 +228,20 @@ func (c *Client) AudioURL(ctx context.Context, videoID string) (Stream, error) {
 	if videoID == "" {
 		return Stream{}, errors.New("无效的 YouTube 视频 ID")
 	}
-	var lastErr error
+	reasons := make([]string, 0, len(playerProfiles))
 	for _, prof := range playerProfiles {
 		st, err := c.fetchPlayer(ctx, videoID, prof)
 		if err == nil && st.URL != "" {
 			return st, nil
 		}
 		if err != nil {
-			lastErr = err
+			reasons = append(reasons, prof.name+": "+err.Error())
+		} else {
+			reasons = append(reasons, prof.name+": 未返回音频地址")
 		}
 	}
-	if lastErr != nil {
-		return Stream{}, lastErr
+	if len(reasons) > 0 {
+		return Stream{}, fmt.Errorf("暂时无法获取该 YouTube 音频流（%s）", strings.Join(reasons, "；"))
 	}
 	return Stream{}, errors.New("暂时无法获取该 YouTube 音频流")
 }

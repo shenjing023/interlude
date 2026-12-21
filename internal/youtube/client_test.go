@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -63,5 +64,26 @@ func TestSearchAndAudioURL(t *testing.T) {
 	}
 	if st.URL != "https://cdn.example/audio.webm" || st.Ext != "webm" || st.Quality != "Opus 160k" || st.Duration != 243 {
 		t.Fatalf("unexpected stream: %+v", st)
+	}
+}
+
+func TestAudioURLAggregatesProfileErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"playabilityStatus":{"status":"UNPLAYABLE","reason":"Sign in to confirm"}}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient()
+	c.baseURL = srv.URL
+
+	_, err := c.AudioURL(context.Background(), "vid12345678")
+	if err == nil {
+		t.Fatal("expected error when all InnerTube profiles fail")
+	}
+	msg := err.Error()
+	for _, prof := range []string{"VISIONOS", "ANDROID_VR", "IOS"} {
+		if !strings.Contains(msg, prof) {
+			t.Fatalf("expected error to mention %s, got %q", prof, msg)
+		}
 	}
 }

@@ -37,6 +37,36 @@ var positiveFallbackCues = []string{
 	"official audio", "官方", "hi-res", "hires", "flac", "无损", "原版", "音质",
 }
 
+// DetectVersion extracts a concise version tag (Live, 翻唱, 伴奏, Remix) from a
+// track title so fallback pickers can distinguish studio versions from variants.
+func DetectVersion(title string) string {
+	low := strings.ToLower(strings.TrimSpace(title))
+	if low == "" {
+		return ""
+	}
+	for _, cue := range liveFallbackCues {
+		if strings.Contains(low, cue) {
+			return "Live"
+		}
+	}
+	for _, cue := range []string{"翻唱", "cover", "翻弹", "翻奏"} {
+		if strings.Contains(low, cue) {
+			return "翻唱"
+		}
+	}
+	for _, cue := range []string{"伴奏", "karaoke", "ktv", "消音", "instrumental"} {
+		if strings.Contains(low, cue) {
+			return "伴奏"
+		}
+	}
+	for _, cue := range []string{"remix", "dj", "慢摇", "sped up", "nightcore"} {
+		if strings.Contains(low, cue) {
+			return "Remix"
+		}
+	}
+	return ""
+}
+
 // PrimaryArtist returns the leading artist name before common delimiters.
 func PrimaryArtist(artist string) string {
 	s := strings.TrimSpace(artist)
@@ -86,6 +116,9 @@ func RankFallbackCandidates(target Track, candidates []Track, labelOf func(strin
 			if l := labelOf(c.Source); l != "" {
 				lbl = l
 			}
+		}
+		if c.Version == "" {
+			c.Version = DetectVersion(c.Title)
 		}
 		out = append(out, FallbackCandidate{
 			Track:       c,

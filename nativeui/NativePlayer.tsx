@@ -372,6 +372,7 @@ export function NativePlayer(p: { theme: string; hasFeedback?: boolean; leftHand
         tone={tone}
         art={art}
         progressVariant={progressVariant}
+        lyricsOpen={showLyrics}
         canRespond={() => gesture === null && slide === null}
         onSeekGrant={(e) => down(e, true)}
         onSeekMove={move}

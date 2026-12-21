@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestP1FastSwitchUncachedThenCachedKeepsLatest(t *testing.T) {
@@ -306,6 +309,151 @@ func TestPlaylistPlaybackAutoPrefetchesNearEnd(t *testing.T) {
 			t.Fatal("expected prefetch to trigger when playing near the end of loaded playlist")
 		}
 		// Cancel the in-flight request context immediately so tests do not hit the network.
-		m.account.Reset()
+		m.account.Reset(m.ctx, 0)
+	})
+}
+
+func TestProtectedPrefsRecoveryCreatesBackupAndUnlocksWrites(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "native-interlude.json")
+	corrupt := []byte("{\"prefs\": {corrupted json")
+	if err := os.WriteFile(cfgPath, corrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runState(app, m, func() {
+		m.path = cfgPath
+		m.prefsProtected = false
+		_, err := m.loadPrefs(cfgPath)
+		if err == nil {
+			t.Fatal("expected loadPrefs error on corrupt config")
+		}
+		if !m.prefsProtected {
+			t.Fatal("expected prefsProtected=true")
+		}
+		m.navTo("settings")
+	})
+	app.Find("id:row-prefs-recover")
+
+	runState(app, m, func() {
+		m.action("prefs-recover", "")
+	})
+	if m.prefsProtected {
+		t.Fatal("expected prefsProtected=false after recovery")
+	}
+	if len(app.Query("id:row-prefs-recover")) != 0 {
+		t.Fatal("expected prefs-recover row to hide after recovery")
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundBackup := false
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "native-interlude.json.corrupt-") && strings.HasSuffix(e.Name(), ".bak") {
+			got, readErr := os.ReadFile(filepath.Join(dir, e.Name()))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if !bytes.Equal(got, corrupt) {
+				t.Fatalf("backup bytes mismatch: got %q want %q", got, corrupt)
+			}
+			foundBackup = true
+		}
+	}
+	if !foundBackup {
+		t.Fatal("expected corrupt config backup file to exist")
+	}
+
+	runState(app, m, func() {
+		m.prefs.LeftHand = true
+		if !m.save() {
+			t.Fatal("expected save to succeed after recovery")
+		}
+	})
+}
+
+func TestCancelStaleCacheDownloadsStopsInactiveTrack(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelA()
+	defer cancelB()
+
+	runState(app, m, func() {
+		m.cacheTasks["r:netease:1"] = activeCacheTask{cancel: cancelA, seq: 1}
+		m.cacheTasks["r:netease:2"] = activeCacheTask{cancel: cancelB, seq: 2}
+		m.cacheTimers["r:netease:1"] = time.AfterFunc(time.Minute, func() {})
+
+		m.cancelStaleCacheDownloads("r:netease:2", "r:netease:3")
+
+		if ctxA.Err() == nil {
+			t.Fatal("expected inactive track A cache download context to be canceled")
+		}
+		if ctxB.Err() != nil {
+			t.Fatal("expected active track B cache download context to remain active")
+		}
+		if _, exists := m.cacheTimers["r:netease:1"]; exists {
+			t.Fatal("expected inactive track A cache timer to be removed")
+		}
+		if _, exists := m.cacheTasks["r:netease:1"]; exists {
+			t.Fatal("expected inactive track A cache task to be removed")
+		}
+		m.cancelAllCacheDownloads()
+	})
+}
+
+func TestPruneRemoteCachesEvictsOldMixDetailsAndTracks(t *testing.T) {
+	app, m := nativeTestApp(t, 390, 844)
+
+	runState(app, m, func() {
+		var cloudIDs []string
+		for i := 0; i < 25; i++ {
+			mixID := fmt.Sprintf("r:pl-%02d", i)
+			songs := make([]string, 0, 30)
+			trackIDs := make([]int64, 0, 30)
+			for j := 0; j < 30; j++ {
+				rawID := int64(i*100 + j + 1)
+				tid := fmt.Sprintf("r:netease:%d", rawID)
+				m.remoteTrack[tid] = nativeTrack{ID: tid, Title: fmt.Sprintf("T-%d", rawID), Source: "netease", Playable: true}
+				songs = append(songs, tid)
+				trackIDs = append(trackIDs, rawID)
+			}
+			m.remoteMix[mixID] = nativeCollection{
+				ID:         mixID,
+				Name:       fmt.Sprintf("歌单 %02d", i),
+				TrackCount: len(songs),
+				TrackIDs:   trackIDs,
+				Songs:      songs,
+			}
+			m.touchRemoteMix(mixID)
+			if i < 3 {
+				cloudIDs = append(cloudIDs, mixID)
+			}
+		}
+		m.remotePages["cloud"] = cloudIDs
+		m.playlist = "r:pl-24"
+		m.playCtxListID = "r:pl-23"
+		m.playCtxIDs = append([]string(nil), m.remoteMix["r:pl-23"].Songs...)
+
+		m.pruneRemoteCaches()
+
+		if len(m.remoteMix["r:pl-24"].Songs) != 30 || len(m.remoteMix["r:pl-23"].Songs) != 30 {
+			t.Fatal("expected active viewing and playing playlists to remain intact")
+		}
+		// Old cloud-listed mix #0 should retain metadata but have its Songs/TrackIDs cleared.
+		if mix0, ok := m.remoteMix["r:pl-00"]; !ok || mix0.Name == "" || len(mix0.Songs) != 0 || len(mix0.TrackIDs) != 0 {
+			t.Fatalf("expected old listed mix details to be cleared, got %+v", mix0)
+		}
+		// Old unlisted mix #4 (5th oldest out of 25) should be evicted from remoteMix.
+		if _, exists := m.remoteMix["r:pl-04"]; exists {
+			t.Fatal("expected old unlisted mix r:pl-04 to be evicted")
+		}
+		if len(m.remoteTrack) > 120 {
+			t.Fatalf("expected remoteTrack to be pruned down, got %d", len(m.remoteTrack))
+		}
 	})
 }

@@ -23,6 +23,7 @@ type playbackSession struct {
 	CurrentID   string        `json:"current_id,omitempty"`
 	PositionSec float64       `json:"position_sec,omitempty"`
 	QueueTitle  string        `json:"queue_title,omitempty"`
+	QueueListID string        `json:"queue_list_id,omitempty"`
 	QueueIDs    []string      `json:"queue_ids,omitempty"`
 	Tracks      []nativeTrack `json:"tracks,omitempty"`
 }
@@ -100,6 +101,7 @@ func (a *nativeApp) buildPlaybackSession() playbackSession {
 	}
 	if len(a.playCtxIDs) > 0 {
 		sess.QueueTitle = strings.TrimSpace(a.playCtxTitle)
+		sess.QueueListID = strings.TrimSpace(a.playCtxListID)
 		sess.QueueIDs = windowQueueIDs(a.playCtxIDs, a.current, maxSessionQueueTracks)
 	}
 	seen := make(map[string]struct{}, len(sess.QueueIDs)+1)
@@ -174,6 +176,7 @@ func (a *nativeApp) restoreSession() {
 		}
 		if len(filtered) > 0 {
 			a.playCtxTitle = strings.TrimSpace(sess.QueueTitle)
+			a.playCtxListID = strings.TrimSpace(sess.QueueListID)
 			a.playCtxIDs = filtered
 		}
 	}

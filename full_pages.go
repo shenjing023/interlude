@@ -239,6 +239,9 @@ func (a *nativeApp) refresh() {
 			rowFor("login", "网易云音乐", login, "nav"),
 			rowFor("cache", "音频缓存", cacheNote, "clear-cache"),
 		}
+		if a.prefsProtected {
+			s.Rows = append(s.Rows, rowFor("prefs-recover", "恢复本地配置", "原配置文件异常，已保留原件；点按备份原文件并恢复保存功能", "prefs-recover"))
+		}
 	}
 	if s.Tracks == nil {
 		s.Tracks = []nativeTrack{}
@@ -435,6 +438,8 @@ func (a *nativeApp) action(kind, id string) {
 				a.inform("当前没有已缓存的音频", nil, nil)
 			}
 		}
+	case "prefs-recover":
+		a.recoverProtectedPrefs()
 	case "hand":
 		if id != "right" && id != "left" {
 			return

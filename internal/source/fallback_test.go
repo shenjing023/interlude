@@ -108,3 +108,31 @@ func TestResolveFallbackFastReturnWhenPeerSlow(t *testing.T) {
 		t.Fatalf("expected fast grace-window return, took %v", elapsed)
 	}
 }
+
+func TestDetectVersionAndStreamCanCache(t *testing.T) {
+	cases := []struct {
+		title string
+		want  string
+	}{
+		{"晴天 - 周杰伦 官方无损", ""},
+		{"晴天 (2024演唱会 Live)", "Live"},
+		{"晴天 吉他翻唱 Cover", "翻唱"},
+		{"晴天 伴奏版 Instrumental", "伴奏"},
+		{"晴天 DJ Remix", "Remix"},
+	}
+	for _, tc := range cases {
+		if got := DetectVersion(tc.title); got != tc.want {
+			t.Errorf("DetectVersion(%q) = %q, want %q", tc.title, got, tc.want)
+		}
+	}
+
+	if (Stream{Trial: true}).CanCache() {
+		t.Fatal("trial stream must not be cacheable")
+	}
+	if (Stream{NoCache: true}).CanCache() {
+		t.Fatal("NoCache stream must not be cacheable")
+	}
+	if !(Stream{URL: "https://cdn.example/full.mp3"}).CanCache() {
+		t.Fatal("normal full stream should be cacheable")
+	}
+}
