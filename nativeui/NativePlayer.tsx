@@ -5,7 +5,7 @@ import { paintArtwork } from "./artwork";
 import { CENTER_VARIANT_COUNT, PROGRESS_VARIANT_COUNT, clamp, mistToneFor, pickRandomVariant, singleTheme } from "./themes";
 import { LyricsOverlay } from "./player/LyricsOverlay";
 import { PlayerControls } from "./player/PlayerControls";
-import { SPRINGS, springTo, timingTo } from "./motion";
+import { EFFECTS, SPRINGS, springTo, timingTo } from "./motion";
 import { fill } from "./tokens";
 
 export function NativePlayer(p: {
@@ -43,6 +43,7 @@ export function NativePlayer(p: {
   const fraction = computed(() => (v().duration > 0 ? clamp(elapsed() / v().duration) : 0));
   const playing = computed(() => !!v().playing);
   const problem = computed(() => !!v().problem);
+  const lyricsLoading = computed(() => !!v().lyricsLoading);
   const art = computed(() => v().track.art || 0);
   const tone = computed(() => mistToneFor(art()));
   const activeLyricIdx = computed(() => {
@@ -164,11 +165,11 @@ export function NativePlayer(p: {
     }
     if (open) {
       lyricsMounted.set(true);
-      lyricsRun = springTo(lyricsAnim, 1, SPRINGS.sheet);
+      lyricsRun = springTo(lyricsAnim, 1, SPRINGS.spatialSheet);
       return;
     }
     if (!untracked(lyricsMounted)) return;
-    lyricsRun = timingTo(lyricsAnim, 0, 175, (ok) => {
+    lyricsRun = timingTo(lyricsAnim, 0, EFFECTS.default, (ok) => {
       if (ok && lyricsSeq === seq && !untracked(showLyrics)) {
         lyricsMounted.set(false);
       }
@@ -186,17 +187,22 @@ export function NativePlayer(p: {
     }
     if (justOpened) {
       centeredOnOpen = false;
+      if (lineFrames.has(i) && lyricPane) {
+        scrollToLyric(i, false);
+        centeredOnOpen = true;
+        return;
+      }
       const t = setTimeout(() => {
         scrollToLyric(untracked(activeLyricIdx), false);
         centeredOnOpen = true;
-      }, 60);
+      }, 16);
       return () => clearTimeout(t);
     }
     scrollToLyric(i, true);
   });
 
   effect(() => {
-    if (!playing() || reduceMotion() || lifecycle() !== "active" || showLyrics()) return;
+    if (!playing() || reduceMotion() || lifecycle() !== "active") return;
     const start = performance.now() - untracked(phase) * 1000;
     const tick = setInterval(() => phase.set((performance.now() - start) / 1000), 33);
     return () => clearInterval(tick);
@@ -376,7 +382,7 @@ export function NativePlayer(p: {
           anim={lyricsAnim}
           height={lyricsHeight()}
           lyrics={lyricsList()}
-          loading={!!v().lyricsLoading}
+          loading={lyricsLoading()}
           activeIdx={activeLyricIdx}
           onRef={(node) => {
             lyricPane = node;

@@ -133,14 +133,12 @@ export function PlayerControls(p: {
     }
   }
 
-  const lyricsCovered = () => !!p.lyricsOpen?.();
-
   function scheduleBeam() {
-    if (rafId || reduceMotion() || lifecycle() !== "active" || lyricsCovered()) return;
+    if (rafId || reduceMotion() || lifecycle() !== "active") return;
     lastFrameAt = performance.now();
     const step = (ts: number) => {
       rafId = 0;
-      if (reduceMotion() || lifecycle() !== "active" || lyricsCovered()) return;
+      if (reduceMotion() || lifecycle() !== "active") return;
       const now = ts > 0 ? ts : performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameAt) / 1000));
       lastFrameAt = now;
@@ -261,7 +259,6 @@ export function PlayerControls(p: {
   effect(() => {
     const active = lifecycle() === "active";
     const reduced = reduceMotion();
-    const covered = lyricsCovered();
     const isPlaying = p.playing();
     loading();
     activeVariant();
@@ -277,7 +274,7 @@ export function PlayerControls(p: {
       }
     }
     lastPreview = prevVal;
-    if (!active || reduced || covered) {
+    if (!active || reduced) {
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;

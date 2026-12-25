@@ -1,5 +1,6 @@
-import { Canvas, Scroll, Text, View, computed, safeAreaInsets } from "nsgo";
-import type { AnimatedValue, YNode } from "nsgo";
+import { Canvas, Scroll, Text, View, cleanup, computed, createAnimatedValue, effect, safeAreaInsets, untracked } from "nsgo";
+import type { AnimatedValue, CompositeAnimation, YNode } from "nsgo";
+import { SPRINGS, springTo } from "../motion";
 import { fill } from "../tokens";
 
 export type LyricItem = { time: number; text: string } | string;
@@ -12,10 +13,29 @@ function LyricRow(p: {
   onMeasure: (i: number, y: number, h: number) => void;
   onTap: (i: number, time: number, isActive: boolean) => void;
 }) {
-  // Isolate reactive updates to 3 visual tiers so only <=4 rows re-render on each lyric transition.
+  // Keep layout geometry constant and animate only GPU-composited scale + opacity
+  // across 3 visual tiers so lyric transitions cause zero reflow and stay 60fps.
   const tier = computed(() => {
     const d = Math.abs(p.index - p.activeIdx());
     return d === 0 ? 0 : d === 1 ? 1 : 2;
+  });
+  const targetFor = (t: number) => (t === 0 ? 1 : t === 1 ? 0.42 : 0);
+  const focus = createAnimatedValue(targetFor(untracked(tier)));
+  const scale = focus.interpolate({ inputRange: [0, 0.42, 1], outputRange: [0.76, 0.84, 1], extrapolate: "clamp" });
+  const opacity = focus.interpolate({ inputRange: [0, 0.42, 1], outputRange: [0.22, 0.48, 1], extrapolate: "clamp" });
+  let run: CompositeAnimation | null = null;
+  let lastTier = untracked(tier);
+
+  effect(() => {
+    const t = tier();
+    if (t === lastTier) return;
+    lastTier = t;
+    run?.stop();
+    run = springTo(focus, targetFor(t), SPRINGS.spatialPage);
+  });
+
+  cleanup(() => {
+    run?.stop();
   });
 
   return (
@@ -30,23 +50,25 @@ function LyricRow(p: {
         const h = bounds?.size?.height ?? 44;
         p.onMeasure(p.index, y, h);
       }}
-      onPress={() => p.onTap(p.index, p.time, tier() === 0)}
-      pressedStyle={{ opacity: 0.7 }}
+      onPress={() => p.onTap(p.index, p.time, untracked(tier) === 0)}
+      pressedStyle={{ opacity: 0.72 }}
       style={{
         alignSelf: "center",
-        paddingHorizontal: 12,
-        paddingVertical: tier() === 0 ? 6 : 4,
+        paddingHorizontal: 14,
+        paddingVertical: 6,
         alignItems: "center",
         justifyContent: "center",
+        opacity,
+        transform: [{ scale }],
       }}
     >
       <Text
         style={{
           textAlign: "center",
-          color: tier() === 0 ? "#F6F4EC" : tier() === 1 ? "rgba(232,230,223,0.48)" : "rgba(232,230,223,0.22)",
-          fontSize: tier() === 0 ? 22 : tier() === 1 ? 16 : 15,
-          fontWeight: tier() === 0 ? "700" : "500",
-          lineHeight: tier() === 0 ? 32 : 24,
+          color: "#F6F4EC",
+          fontSize: 21,
+          fontWeight: "600",
+          lineHeight: 30,
         }}
       >
         {p.text}
@@ -95,10 +117,10 @@ export function LyricsOverlay(p: {
         style={{ ...fill, pointerEvents: "none" }}
         draw={(c, b) => {
           const g = c.createLinearGradient(0, 0, 0, b.height);
-          g.addColorStop(0, "rgba(11,13,15,0.88)");
-          g.addColorStop(0.18, "rgba(11,13,15,0.74)");
-          g.addColorStop(0.82, "rgba(11,13,15,0.78)");
-          g.addColorStop(1, "rgba(11,13,15,0.97)");
+          g.addColorStop(0, "rgba(11,13,15,0.78)");
+          g.addColorStop(0.18, "rgba(11,13,15,0.58)");
+          g.addColorStop(0.82, "rgba(11,13,15,0.64)");
+          g.addColorStop(1, "rgba(11,13,15,0.94)");
           c.fillStyle = g;
           c.fillRect(0, 0, b.width, b.height);
         }}
