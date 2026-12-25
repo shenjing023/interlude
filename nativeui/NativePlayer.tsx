@@ -8,7 +8,15 @@ import { PlayerControls } from "./player/PlayerControls";
 import { SPRINGS, springTo, timingTo } from "./motion";
 import { fill } from "./tokens";
 
-export function NativePlayer(p: { theme: string; hasFeedback?: boolean; leftHand?: boolean }) {
+export function NativePlayer(p: {
+  theme: string;
+  hasFeedback?: boolean;
+  leftHand?: boolean;
+  open?: boolean;
+  onDragStart?: () => void;
+  onDragMove?: (progress: number) => void;
+  onDragEnd?: (dismiss: boolean) => void;
+}) {
   const v = computed(() => readPlayback());
   const insets = safeAreaInsets();
   const size = signal<Size>({ width: 390, height: 820 });
@@ -23,8 +31,9 @@ export function NativePlayer(p: { theme: string; hasFeedback?: boolean; leftHand
   const lyricsMounted = signal(false);
   const lyricsAnim = createAnimatedValue(0);
   const lyricsHeight = signal(340);
-  const enterAnim = createAnimatedValue(reduceMotion() ? 1 : 0);
-  const enterRun = springTo(enterAnim, 1, SPRINGS.sheet);
+  const externalOverlay = !!p.onDragMove;
+  const enterAnim = createAnimatedValue(externalOverlay || reduceMotion() ? 1 : 0);
+  const enterRun = externalOverlay ? null : springTo(enterAnim, 1, SPRINGS.spatialSheet);
   const enterY = enterAnim.interpolate({ inputRange: [0, 1], outputRange: [32, 0], extrapolate: "clamp" });
   const enterScale = enterAnim.interpolate({ inputRange: [0, 1], outputRange: [0.975, 1], extrapolate: "clamp" });
   const lyricsList = signal<Array<{ time: number; text: string }>>([]);
@@ -64,7 +73,7 @@ export function NativePlayer(p: { theme: string; hasFeedback?: boolean; leftHand
   let lastMotionTrackId = untracked(v).track.id || "";
   let centeredOnOpen = false;
   let prevLyricsVisible = false;
-  let gesture: { id: number; track: string; mode: "swipe" | "tap" | "slider"; x: number; y: number; at: number } | null = null;
+  let gesture: { id: number; track: string; mode: "swipe" | "tap" | "slider" | "dismiss"; x: number; y: number; at: number } | null = null;
   let slide: ReturnType<typeof Animated.tween> | null = null;
   let pulse: ReturnType<typeof Animated.tween> | null = null;
   let lyricsRun: CompositeAnimation | null = null;
@@ -238,7 +247,21 @@ export function NativePlayer(p: { theme: string; hasFeedback?: boolean; leftHand
       return;
     }
     const dx = e.pageX - g.x;
-    if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.pageY - g.y)) {
+    const dy = e.pageY - g.y;
+    if (g.mode === "dismiss") {
+      const h = Math.max(320, size().height);
+      p.onDragMove?.(clamp(1 - Math.max(0, dy) / h));
+      return;
+    }
+    if (g.mode === "tap" && !showLyrics() && p.onDragMove && dy > 10 && dy > Math.abs(dx) * 1.15) {
+      g.mode = "dismiss";
+      p.onDragStart?.();
+      const h = Math.max(320, size().height);
+      p.onDragMove(clamp(1 - Math.max(0, dy) / h));
+      return;
+    }
+    if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+      g.mode = "swipe";
       reveal.set({ amount: clamp(Math.abs(dx) / Math.min(255, size().width * 0.78)), dir: dx < 0 ? 1 : -1 });
     }
   }
@@ -248,6 +271,13 @@ export function NativePlayer(p: { theme: string; hasFeedback?: boolean; leftHand
     if (!g || g.id !== e.identifier) return;
     if (!cancelled && (g.mode === "slider" || Math.abs(e.pageX - g.x) > 3 || Math.abs(e.pageY - g.y) > 3)) move(e);
     gesture = null;
+    if (g.mode === "dismiss") {
+      const dy = Math.max(0, e.pageY - g.y);
+      const dt = Math.max(1, performance.now() - g.at);
+      const dismiss = !cancelled && (dy > size().height * 0.22 || (dy > 52 && dt < 280));
+      p.onDragEnd?.(dismiss);
+      return;
+    }
     const valid = !cancelled && (v().track.id || "") === g.track;
     if (g.mode === "slider") {
       const f = preview();
@@ -288,7 +318,7 @@ export function NativePlayer(p: { theme: string; hasFeedback?: boolean; leftHand
 
   return (
     <View
-      testID="native-player"
+      testID={p.open === false ? undefined : "native-player"}
       style={{
         flex: 1,
         backgroundColor: singleTheme.bg,

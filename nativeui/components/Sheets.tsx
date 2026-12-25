@@ -1,8 +1,9 @@
-import { Canvas, List, Scroll, Text, View, safeAreaInsets, untracked } from "nsgo";
-import type { AnimatedValue } from "nsgo";
+import { Canvas, List, Scroll, Text, View, cleanup, safeAreaInsets, untracked } from "nsgo";
+import type { AnimatedValue, CompositeAnimation, GestureResponderEvent } from "nsgo";
 import { action } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
 import { Btn, Note, Row, Track } from "../LibraryUI";
+import { SPRINGS, springTo } from "../motion";
 import { ash, colors, edge, paper, sheetChrome } from "../tokens";
 
 function QRBlock(p: { value: string }) {
@@ -29,20 +30,61 @@ function QRBlock(p: { value: string }) {
   );
 }
 
-function SheetHandle() {
+function SheetDragHeader(p: { anim: AnimatedValue; dragHeight: number; onDismiss: () => void; children?: any }) {
+  let drag: { id: number; sy: number; at: number } | null = null;
+  let rebound: CompositeAnimation | null = null;
+  cleanup(() => rebound?.stop());
+
+  function onGrant(e: GestureResponderEvent) {
+    rebound?.stop();
+    drag = { id: e.identifier, sy: e.pageY, at: performance.now() };
+  }
+
+  function onMove(e: GestureResponderEvent) {
+    const g = drag;
+    if (!g || g.id !== e.identifier) return;
+    const dy = Math.max(0, e.pageY - g.sy);
+    const next = Math.max(0, Math.min(1, 1 - dy / Math.max(180, p.dragHeight)));
+    p.anim.set(next);
+  }
+
+  function onEnd(e: GestureResponderEvent, cancelled = false) {
+    const g = drag;
+    if (!g || g.id !== e.identifier) return;
+    drag = null;
+    const dy = Math.max(0, e.pageY - g.sy);
+    const dt = Math.max(1, performance.now() - g.at);
+    if (!cancelled && (dy > p.dragHeight * 0.25 || (dy > 48 && dt < 260))) {
+      p.onDismiss();
+      return;
+    }
+    rebound?.stop();
+    rebound = springTo(p.anim, 1, SPRINGS.spatialSheet);
+  }
+
   return (
-    <View style={{ alignItems: "center", paddingBottom: 2 }}>
-      <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: "rgba(232,230,223,0.22)" }} />
+    <View
+      onStartShouldSetResponder={() => true}
+      onResponderGrant={onGrant}
+      onResponderMove={onMove}
+      onResponderRelease={(e) => onEnd(e, false)}
+      onResponderTerminate={(e) => onEnd(e, true)}
+      style={{ gap: 8 }}
+    >
+      <View style={{ alignItems: "center", paddingTop: 2, paddingBottom: 4 }}>
+        <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: "rgba(232,230,223,0.26)" }} />
+      </View>
+      {p.children}
     </View>
   );
 }
 
-function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; anim: AnimatedValue }) {
+function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; anim: AnimatedValue; onDismiss: () => void }) {
   const insets = safeAreaInsets();
   const tracks = () => p.s.queueTracks || [];
   const initialIdx = untracked(() => Math.max(0, tracks().findIndex((t) => t.id === p.s.current)));
-  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [64, 0], extrapolate: "clamp" });
-  const opacity = p.anim.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
+  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [440, 0], extrapolate: "clamp" });
+  const opacity = p.anim.interpolate({ inputRange: [0, 0.14, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
 
   return (
     <View
@@ -56,40 +98,41 @@ function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; 
         paddingBottom: Math.max(16, insets().bottom + 8),
       }}
     >
-      <SheetHandle />
-      <View style={{ paddingHorizontal: 20, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: edge, gap: 3 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text testID="queue-title" style={{ color: colors.paperBright, fontSize: 17, fontWeight: "700", numberOfLines: 1, flexShrink: 1 }}>
-            {p.s.queueTitle || "我喜欢的音乐"}
-          </Text>
-          <Text style={{ color: ash, fontSize: 12, fontFamily: "monospace" }}>{p.s.queueSize + " 首"}</Text>
-          {!!p.s.heartbeatActive && (
-            <View
-              testID="queue-exit-heartbeat"
-              role="button"
-              accessible={true}
-              focusable={true}
-              accessibilityLabel="退出心动模式"
-              onPress={() => action("heartbeat-exit", "")}
-              pressedStyle={{ opacity: 0.72, transform: [{ scale: 0.95 }] }}
-              style={{
-                marginLeft: "auto",
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: 999,
-                backgroundColor: "rgba(123,181,183,0.16)",
-                borderWidth: 1,
-                borderColor: p.accent,
-              }}
-            >
-              <Text style={{ color: p.accent, fontSize: 11.5, fontWeight: "600" }}>退出心动</Text>
-            </View>
+      <SheetDragHeader anim={p.anim} dragHeight={440} onDismiss={p.onDismiss}>
+        <View style={{ paddingHorizontal: 20, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: edge, gap: 3 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text testID="queue-title" style={{ color: colors.paperBright, fontSize: 17, fontWeight: "700", numberOfLines: 1, flexShrink: 1 }}>
+              {p.s.queueTitle || "我喜欢的音乐"}
+            </Text>
+            <Text style={{ color: ash, fontSize: 12, fontFamily: "monospace" }}>{p.s.queueSize + " 首"}</Text>
+            {!!p.s.heartbeatActive && (
+              <View
+                testID="queue-exit-heartbeat"
+                role="button"
+                accessible={true}
+                focusable={true}
+                accessibilityLabel="退出心动模式"
+                onPress={() => action("heartbeat-exit", "")}
+                pressedStyle={{ opacity: 0.72, transform: [{ scale: 0.95 }] }}
+                style={{
+                  marginLeft: "auto",
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                  backgroundColor: "rgba(123,181,183,0.16)",
+                  borderWidth: 1,
+                  borderColor: p.accent,
+                }}
+              >
+                <Text style={{ color: p.accent, fontSize: 11.5, fontWeight: "600" }}>退出心动</Text>
+              </View>
+            )}
+          </View>
+          {!!p.s.nextTitle && (
+            <Text style={{ color: p.accent, fontSize: 12, numberOfLines: 1 }}>{"下一首 · " + p.s.nextTitle}</Text>
           )}
         </View>
-        {!!p.s.nextTitle && (
-          <Text style={{ color: p.accent, fontSize: 12, numberOfLines: 1 }}>{"下一首 · " + p.s.nextTitle}</Text>
-        )}
-      </View>
+      </SheetDragHeader>
       {tracks().length > 0 ? (
         <List
           each={tracks()}
@@ -122,12 +165,12 @@ function QueueSheetContent(p: { s: nativeScreen; accent: string; open: boolean; 
   );
 }
 
-function SongSheetContent(p: { s: nativeScreen; accent: string; open: boolean; anim: AnimatedValue }) {
+function SongSheetContent(p: { s: nativeScreen; accent: string; open: boolean; anim: AnimatedValue; onDismiss: () => void }) {
   const insets = safeAreaInsets();
   const t = () => p.s.sheetTrack;
   const rows = () => p.s.sheetRows || [];
-  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [44, 0], extrapolate: "clamp" });
-  const opacity = p.anim.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
+  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [320, 0], extrapolate: "clamp" });
+  const opacity = p.anim.interpolate({ inputRange: [0, 0.14, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
 
   return (
     <View
@@ -140,33 +183,34 @@ function SongSheetContent(p: { s: nativeScreen; accent: string; open: boolean; a
         paddingBottom: Math.max(18, insets().bottom + 10),
       }}
     >
-      <SheetHandle />
-      {!!t()?.title && (
-        <View style={{ paddingHorizontal: 20, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: edge, gap: 4 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Text style={{ color: colors.paperBright, fontSize: 16.5, fontWeight: "700", numberOfLines: 1, flexShrink: 1 }}>
-              {t().title}
-            </Text>
-            {!!t().vip && (
-              <View
-                style={{
-                  paddingHorizontal: 5.5,
-                  paddingVertical: 1.5,
-                  borderRadius: 5,
-                  backgroundColor: colors.vipBg,
-                  borderWidth: 1,
-                  borderColor: colors.vipBorder,
-                }}
-              >
-                <Text style={{ color: colors.vipFg, fontSize: 9.5, fontWeight: "700", letterSpacing: 0.6, fontFamily: "monospace" }}>
-                  VIP
-                </Text>
-              </View>
-            )}
+      <SheetDragHeader anim={p.anim} dragHeight={320} onDismiss={p.onDismiss}>
+        {!!t()?.title && (
+          <View style={{ paddingHorizontal: 20, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: edge, gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={{ color: colors.paperBright, fontSize: 16.5, fontWeight: "700", numberOfLines: 1, flexShrink: 1 }}>
+                {t().title}
+              </Text>
+              {!!t().vip && (
+                <View
+                  style={{
+                    paddingHorizontal: 5.5,
+                    paddingVertical: 1.5,
+                    borderRadius: 5,
+                    backgroundColor: colors.vipBg,
+                    borderWidth: 1,
+                    borderColor: colors.vipBorder,
+                  }}
+                >
+                  <Text style={{ color: colors.vipFg, fontSize: 9.5, fontWeight: "700", letterSpacing: 0.6, fontFamily: "monospace" }}>
+                    VIP
+                  </Text>
+                </View>
+              )}
+            </View>
+            {!!t().artist && <Text style={{ color: ash, fontSize: 12.5, numberOfLines: 1 }}>{t().artist}</Text>}
           </View>
-          {!!t().artist && <Text style={{ color: ash, fontSize: 12.5, numberOfLines: 1 }}>{t().artist}</Text>}
-        </View>
-      )}
+        )}
+      </SheetDragHeader>
       <View style={{ paddingHorizontal: 18 }}>
         {rows().map((d, i) => (
           <Row data={d} index={i} accent={p.accent} />
@@ -176,15 +220,15 @@ function SongSheetContent(p: { s: nativeScreen; accent: string; open: boolean; a
   );
 }
 
-function LoginSheetContent(p: { s: nativeScreen; accent: string; open: boolean; anim: AnimatedValue }) {
+function LoginSheetContent(p: { s: nativeScreen; accent: string; open: boolean; anim: AnimatedValue; onDismiss: () => void }) {
   const insets = safeAreaInsets();
   const s = () => p.s;
   const stage = () => s().auth || "";
   const done = () => stage() === "connected";
   const waiting = () => ["waiting", "scanned"].includes(stage());
   const expired = () => stage() === "expired";
-  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [44, 0], extrapolate: "clamp" });
-  const opacity = p.anim.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
+  const translateY = p.anim.interpolate({ inputRange: [0, 1], outputRange: [420, 0], extrapolate: "clamp" });
+  const opacity = p.anim.interpolate({ inputRange: [0, 0.14, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
 
   return (
     <View
@@ -197,23 +241,24 @@ function LoginSheetContent(p: { s: nativeScreen; accent: string; open: boolean; 
         paddingBottom: Math.max(20, insets().bottom + 12),
       }}
     >
-      <SheetHandle />
-      <View
-        style={{
-          paddingHorizontal: 20,
-          paddingBottom: 10,
-          borderBottomWidth: 1,
-          borderBottomColor: edge,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
-        <Text style={{ color: colors.paperBright, fontSize: 17, fontWeight: "700" }}>网易云音乐</Text>
-        <Text style={{ color: done() ? p.accent : ash, fontSize: 12 }}>
-          {done() ? "已登录" : waiting() ? (stage() === "scanned" ? "等待确认" : "扫码登录") : "账号授权"}
-        </Text>
-      </View>
+      <SheetDragHeader anim={p.anim} dragHeight={420} onDismiss={p.onDismiss}>
+        <View
+          style={{
+            paddingHorizontal: 20,
+            paddingBottom: 10,
+            borderBottomWidth: 1,
+            borderBottomColor: edge,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <Text style={{ color: colors.paperBright, fontSize: 17, fontWeight: "700" }}>网易云音乐</Text>
+          <Text style={{ color: done() ? p.accent : ash, fontSize: 12 }}>
+            {done() ? "已登录" : waiting() ? (stage() === "scanned" ? "等待确认" : "扫码登录") : "账号授权"}
+          </Text>
+        </View>
+      </SheetDragHeader>
       <Scroll style={{ maxHeight: 460 }} contentStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 8, gap: 12 }}>
         {!!s().problem && <Note text={s().problem} kind="error" />}
         {!!s().notice && <Note text={s().notice} />}
@@ -303,9 +348,9 @@ export function SheetOverlay(p: { s: nativeScreen; kind: string; accent: string;
           opacity: backdropOpacity,
         }}
       />
-      {p.kind === "queue" && <QueueSheetContent s={p.s} accent={p.accent} open={p.open} anim={p.anim} />}
-      {p.kind === "song" && <SongSheetContent s={p.s} accent={p.accent} open={p.open} anim={p.anim} />}
-      {p.kind === "login" && <LoginSheetContent s={p.s} accent={p.accent} open={p.open} anim={p.anim} />}
+      {p.kind === "queue" && <QueueSheetContent s={p.s} accent={p.accent} open={p.open} anim={p.anim} onDismiss={dismiss} />}
+      {p.kind === "song" && <SongSheetContent s={p.s} accent={p.accent} open={p.open} anim={p.anim} onDismiss={dismiss} />}
+      {p.kind === "login" && <LoginSheetContent s={p.s} accent={p.accent} open={p.open} anim={p.anim} onDismiss={dismiss} />}
     </View>
   );
 }

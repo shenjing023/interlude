@@ -2,15 +2,23 @@ import { Animated, Easing, reduceMotion } from "nsgo";
 import type { AnimatedValue, CompositeAnimation } from "nsgo";
 
 /**
- * Calibrated spring physics presets inspired by Stringers motion tiers:
- * - snappy: crisp tactile feedback (buttons, like pop, play toggle)
- * - card:   settled spatial motion (tab pill glide, dialogs, toasts)
- * - sheet:  smooth damped glide (bottom sheets, lyrics stage, player reveal)
+ * Dual-track motion tokens inspired by Material 3 Expressive & Animate UI:
+ * - Spatial springs: position, scale, and gesture handoff (interruptible & retargetable).
+ * - Effects timings: opacity and dim layers (zero overshoot, crisp settle).
  */
 export const SPRINGS = {
   snappy: { stiffness: 420, damping: 24, mass: 0.9 },
-  card: { stiffness: 320, damping: 26, mass: 1 },
-  sheet: { stiffness: 260, damping: 28, mass: 1 },
+  card: { stiffness: 320, damping: 28, mass: 1 },
+  sheet: { stiffness: 300, damping: 32, mass: 1 },
+  spatialPage: { stiffness: 310, damping: 32, mass: 1 },
+  spatialPill: { stiffness: 360, damping: 30, mass: 0.9 },
+  spatialSheet: { stiffness: 300, damping: 32, mass: 1 },
+} as const;
+
+export const EFFECTS = {
+  fast: 135,
+  default: 165,
+  leave: 130,
 } as const;
 
 export type SpringPreset = (typeof SPRINGS)[keyof typeof SPRINGS];
@@ -18,7 +26,7 @@ export type SpringPreset = (typeof SPRINGS)[keyof typeof SPRINGS];
 export function springTo(
   val: AnimatedValue,
   toValue: number,
-  preset: SpringPreset = SPRINGS.sheet,
+  preset: SpringPreset = SPRINGS.spatialSheet,
   onDone?: (finished: boolean) => void
 ): CompositeAnimation | null {
   if (reduceMotion()) {
@@ -34,7 +42,7 @@ export function springTo(
 export function timingTo(
   val: AnimatedValue,
   toValue: number,
-  duration: number,
+  duration: number = EFFECTS.default,
   onDone?: (finished: boolean) => void
 ): CompositeAnimation | null {
   if (reduceMotion()) {

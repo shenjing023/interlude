@@ -1,12 +1,18 @@
 import { Canvas, Image, Text, View, cleanup, computed, createAnimatedValue, reduceMotion } from "nsgo";
-import type { CompositeAnimation } from "nsgo";
-import { action, nav, readPlayback, toggle } from "interlude/full";
+import type { CompositeAnimation, GestureResponderEvent } from "nsgo";
+import { action, nav, next, previous, readPlayback, toggle } from "interlude/full";
 import type { nativeScreen } from "interlude/full";
 import { Icon } from "../icons";
 import { SPRINGS, springPop, springTo } from "../motion";
 import { ash, colors, row } from "../tokens";
 
-export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
+export function MiniPlayer(p: {
+  s: nativeScreen;
+  accent: string;
+  onPlayerDragStart?: () => void;
+  onPlayerDragMove?: (progress: number) => void;
+  onPlayerDragEnd?: (open: boolean) => void;
+}) {
   const v = computed(() => readPlayback());
   const fraction = computed(() => (v().duration > 0 ? Math.min(1, Math.max(0, v().position / v().duration)) : 0));
   const cover = computed(() => v().track.cover || "");
@@ -23,11 +29,71 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
   const appearRun = springTo(appear, 1, SPRINGS.card);
   const appearY = appear.interpolate({ inputRange: [0, 1], outputRange: [10, 0], extrapolate: "clamp" });
   const playScale = createAnimatedValue(1);
+  const swipeX = createAnimatedValue(0);
+  const swipeOpacity = swipeX.interpolate({ inputRange: [-80, 0, 80], outputRange: [0.42, 1, 0.42], extrapolate: "clamp" });
   let playAnim: CompositeAnimation | null = null;
+  let swipeAnim: CompositeAnimation | null = null;
+  let drag: { id: number; sx: number; sy: number; at: number; axis: "x" | "y" | null } | null = null;
+
   cleanup(() => {
     appearRun?.stop();
     playAnim?.stop();
+    swipeAnim?.stop();
   });
+
+  function onDragGrant(e: GestureResponderEvent) {
+    drag = { id: e.identifier, sx: e.pageX, sy: e.pageY, at: performance.now(), axis: null };
+    swipeAnim?.stop();
+  }
+
+  function onDragMove(e: GestureResponderEvent) {
+    const g = drag;
+    if (!g || g.id !== e.identifier) return;
+    const dx = e.pageX - g.sx;
+    const dy = e.pageY - g.sy;
+    if (!g.axis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      if (dy < -8 && Math.abs(dy) >= Math.abs(dx)) {
+        g.axis = "y";
+        p.onPlayerDragStart?.();
+      } else if (Math.abs(dx) > 8) {
+        g.axis = "x";
+      }
+    }
+    if (g.axis === "y") {
+      const progress = Math.max(0, Math.min(1, -dy / 440));
+      p.onPlayerDragMove?.(progress);
+    } else if (g.axis === "x") {
+      const clamped = Math.max(-78, Math.min(78, dx * 0.68));
+      swipeX.set(clamped);
+    }
+  }
+
+  function onDragEnd(e: GestureResponderEvent, cancelled = false) {
+    const g = drag;
+    if (!g || g.id !== e.identifier) return;
+    drag = null;
+    const dx = e.pageX - g.sx;
+    const dy = e.pageY - g.sy;
+    const dt = Math.max(1, performance.now() - g.at);
+
+    if (g.axis === "y") {
+      const shouldOpen = !cancelled && (-dy > 76 || (-dy > 38 && dt < 260));
+      p.onPlayerDragEnd?.(shouldOpen);
+      return;
+    }
+    if (g.axis === "x") {
+      if (!cancelled && (Math.abs(dx) > 52 || (Math.abs(dx) > 32 && dt < 240))) {
+        if (dx < 0) next();
+        else previous();
+      }
+      swipeAnim?.stop();
+      swipeAnim = springTo(swipeX, 0, SPRINGS.spatialPill);
+      return;
+    }
+    if (!cancelled && Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+      nav("player");
+    }
+  }
 
   return (
     <View
@@ -56,6 +122,11 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
         focusable={true}
         accessibilityLabel={"打开播放器：" + title()}
         onPress={() => nav("player")}
+        onStartShouldSetResponder={() => true}
+        onResponderGrant={onDragGrant}
+        onResponderMove={onDragMove}
+        onResponderRelease={(e) => onDragEnd(e, false)}
+        onResponderTerminate={(e) => onDragEnd(e, true)}
         style={{
           ...row,
           flexDirection: left() ? "row-reverse" : "row",
@@ -90,7 +161,7 @@ export function MiniPlayer(p: { s: nativeScreen; accent: string }) {
             <Icon glyph={playing() ? "sound" : "album"} tint={p.accent} size={20} />
           )}
         </View>
-        <View style={{ flex: 1, gap: 3 }}>
+        <View style={{ flex: 1, gap: 3, opacity: swipeOpacity, transform: [{ translateX: swipeX }] }}>
           <Text style={{ color: colors.paperBright, fontSize: 14.5, fontWeight: "600", numberOfLines: 1 }}>
             {title()}
           </Text>

@@ -1,7 +1,7 @@
 import { List, Scroll, Text, View, cleanup, computed, createAnimatedValue, effect, mount, reduceMotion, safeAreaInsets, signal, untracked } from "nsgo";
 import { Input } from "nsgo/base";
-import type { CompositeAnimation, YNode } from "nsgo";
-import { action, keyboardHeight, nav, readScreen, tab } from "interlude/full";
+import type { AnimatedValue, CompositeAnimation, GestureResponderEvent, YNode } from "nsgo";
+import { action, back, keyboardHeight, nav, readScreen, tab } from "interlude/full";
 import type { nativeScreen, nativeTrack } from "interlude/full";
 import { Icon } from "./icons";
 import type { Glyph } from "./icons";
@@ -10,8 +10,8 @@ import { Btn, Caption, Home, Note, PlaylistCard, PlaylistGrid, Row, Track } from
 import { SearchBox } from "./SearchBox";
 import { MiniPlayer } from "./components/MiniPlayer";
 import { ConfirmDialog, SheetOverlay } from "./components/Sheets";
-import { SPRINGS, springTo, timingTo } from "./motion";
-import { ash, colors, dark, paper, row, tint } from "./tokens";
+import { EFFECTS, SPRINGS, springTo, timingTo } from "./motion";
+import { ash, colors, dark, fill, paper, row, tint } from "./tokens";
 
 const sections: Record<string, [string, string]> = {
   home: ["间奏", "INTERLUDE"],
@@ -246,8 +246,8 @@ function FloatingToast(p: { s: nativeScreen; isPlayer?: boolean }) {
   );
 }
 
-function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void; onRecoverPrefs: () => void }) {
-  const s = computed(() => readScreen());
+function PageScroll(p: { s: () => nativeScreen; offsets: Map<string, number>; onClearCache: () => void; onRecoverPrefs: () => void }) {
+  const s = p.s;
   const r = computed(() => s().route || "home");
   const col = () => tint(s().theme || "sun");
   const meta = () => sections[r()] || sections.home;
@@ -588,9 +588,8 @@ function PageScroll(p: { offsets: Map<string, number>; onClearCache: () => void;
   );
 }
 
-function SearchPane() {
-  const s = computed(() => readScreen());
-  return <SearchBox screen={s()} accent={tint(s().theme || "sun")} />;
+function SearchPane(p: { s: () => nativeScreen }) {
+  return <SearchBox screen={p.s()} accent={tint(p.s().theme || "sun")} />;
 }
 
 function routeDepth(route: string): number {
@@ -599,8 +598,18 @@ function routeDepth(route: string): number {
   return 0;
 }
 
-function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; onRecoverPrefs: () => void; fromPlayer?: boolean }) {
-  const s = computed(() => readScreen());
+function Shell(p: {
+  screen: () => ReturnType<typeof readScreen>;
+  offsets: Map<string, number>;
+  onClearCache: () => void;
+  onRecoverPrefs: () => void;
+  playerAnim: AnimatedValue;
+  isPlayer: () => boolean;
+  onPlayerDragStart: () => void;
+  onPlayerDragMove: (progress: number) => void;
+  onPlayerDragEnd: (open: boolean) => void;
+}) {
+  const s = p.screen;
   const r = computed(() => s().route || "home");
   const searchPage = computed(() => ["search", "result", "empty"].includes(r()));
   const pageKey = computed(() => {
@@ -613,15 +622,19 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; onRe
   const kb = computed(() => Math.max(0, keyboardHeight()));
   const col = () => tint(s().theme || "sun");
   const meta = () => sections[r()] || sections.home;
+  const shellW = signal(390);
   const dockW = signal(0);
   const activeIdx = computed(() => Math.max(0, tabs.findIndex(([id]) => id === (s().activeTab || "home"))));
   const pillX = createAnimatedValue(0);
   let pillAnim: CompositeAnimation | null = null;
   let pillInit = false;
+  let dockScrubbing = false;
+  let dockScrub: { id: number; sx: number; originX: number; moved: boolean } | null = null;
+
   effect(() => {
     const w = dockW();
     const idx = activeIdx();
-    if (w <= 12) return;
+    if (w <= 12 || dockScrubbing) return;
     const slotW = (w - 12) / tabs.length;
     const target = idx * slotW;
     pillAnim?.stop();
@@ -630,17 +643,15 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; onRe
       pillInit = true;
       return;
     }
-    pillAnim = springTo(pillX, target, SPRINGS.card);
+    pillAnim = springTo(pillX, target, SPRINGS.spatialPill);
   });
 
-  // Subtle spatial reveal when returning from the full-screen player
-  const shellEnter = createAnimatedValue(p.fromPlayer && !reduceMotion() ? 0 : 1);
-  const shellEnterRun = p.fromPlayer ? springTo(shellEnter, 1, SPRINGS.sheet) : null;
-  const shellY = shellEnter.interpolate({ inputRange: [0, 1], outputRange: [-10, 0], extrapolate: "clamp" });
-  const shellScale = shellEnter.interpolate({ inputRange: [0, 1], outputRange: [0.978, 1], extrapolate: "clamp" });
-  const shellOp = shellEnter.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1], extrapolate: "clamp" });
+  // Spatial recession when the full-screen player rises above Shell
+  const shellY = p.playerAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 8], extrapolate: "clamp" });
+  const shellScale = p.playerAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.945], extrapolate: "clamp" });
+  const shellDimOp = p.playerAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 0.44], extrapolate: "clamp" });
 
-  // Directional GPU page transition for tab switches & drill-down push/pop
+  // Dual-track page transitions (Spatial spring + zero-overshoot Effects fade)
   const pageX = createAnimatedValue(0);
   const pageScale = createAnimatedValue(1);
   const pageOp = createAnimatedValue(1);
@@ -670,33 +681,107 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; onRe
       pageOp.set(1);
       return;
     }
-    let startX = 16;
+    let startX = 28;
     let startScale = 0.992;
-    let preset: (typeof SPRINGS)[keyof typeof SPRINGS] = SPRINGS.card;
     if (dDepth > 0) {
-      startX = 24;
-      startScale = 0.986;
-      preset = SPRINGS.sheet;
+      startX = 48;
+      startScale = 0.985;
     } else if (dDepth < 0) {
-      startX = -20;
-      startScale = 0.992;
-      preset = SPRINGS.sheet;
+      startX = -36;
+      startScale = 0.99;
     } else if (dTab !== 0) {
-      startX = dTab > 0 ? 18 : -18;
+      startX = dTab > 0 ? 30 : -30;
       startScale = 0.994;
-      preset = SPRINGS.card;
     }
     pageX.set(startX);
     pageScale.set(startScale);
-    pageOp.set(0.22);
-    pageRunX = springTo(pageX, 0, preset);
-    pageRunScale = springTo(pageScale, 1, preset);
-    pageRunOp = timingTo(pageOp, 1, 180);
+    pageOp.set(0.38);
+    pageRunX = springTo(pageX, 0, SPRINGS.spatialPage);
+    pageRunScale = springTo(pageScale, 1, SPRINGS.spatialPage);
+    pageRunOp = timingTo(pageOp, 1, EFFECTS.default);
   });
+
+  // Edge-swipe back gesture rail (left edge, plus right edge in left-hand mirror mode)
+  let edgeDrag: { id: number; sx: number; at: number; dir: 1 | -1 } | null = null;
+  function onEdgeGrant(e: GestureResponderEvent, dir: 1 | -1) {
+    edgeDrag = { id: e.identifier, sx: e.pageX, at: performance.now(), dir };
+    pageRunX?.stop();
+    pageRunScale?.stop();
+  }
+  function onEdgeMove(e: GestureResponderEvent) {
+    const g = edgeDrag;
+    if (!g || g.id !== e.identifier) return;
+    const d = Math.max(0, (e.pageX - g.sx) * g.dir);
+    const w = Math.max(240, untracked(shellW));
+    const progress = Math.min(1, d / w);
+    pageX.set(d * g.dir * 0.85);
+    pageScale.set(1 - 0.018 * progress);
+  }
+  function onEdgeEnd(e: GestureResponderEvent, cancelled = false) {
+    const g = edgeDrag;
+    if (!g || g.id !== e.identifier) return;
+    edgeDrag = null;
+    const d = Math.max(0, (e.pageX - g.sx) * g.dir);
+    const dt = Math.max(1, performance.now() - g.at);
+    const w = Math.max(240, untracked(shellW));
+    if (!cancelled && (d > w * 0.28 || (d > 48 && dt < 260))) {
+      back();
+      return;
+    }
+    pageRunX?.stop();
+    pageRunScale?.stop();
+    pageRunX = springTo(pageX, 0, SPRINGS.spatialPage);
+    pageRunScale = springTo(pageScale, 1, SPRINGS.spatialPage);
+  }
+
+  // Magnetic scrub gesture on the 3-tab Dock
+  function onDockGrant(e: GestureResponderEvent) {
+    const w = untracked(dockW);
+    if (w <= 12) return;
+    const slotW = (w - 12) / tabs.length;
+    dockScrub = { id: e.identifier, sx: e.pageX, originX: untracked(activeIdx) * slotW, moved: false };
+  }
+  function onDockMove(e: GestureResponderEvent) {
+    const g = dockScrub;
+    const w = untracked(dockW);
+    if (!g || g.id !== e.identifier || w <= 12) return;
+    const dx = e.pageX - g.sx;
+    if (!g.moved && Math.abs(dx) > 10) {
+      g.moved = true;
+      dockScrubbing = true;
+      pillAnim?.stop();
+    }
+    if (!g.moved) return;
+    const slotW = (w - 12) / tabs.length;
+    const maxX = slotW * (tabs.length - 1);
+    const nextX = Math.max(0, Math.min(maxX, g.originX + dx));
+    pillX.set(nextX);
+    const nearest = Math.max(0, Math.min(tabs.length - 1, Math.round(nextX / slotW)));
+    const nextId = tabs[nearest]?.[0];
+    if (nextId && nextId !== untracked(s).activeTab) {
+      tab(nextId);
+    }
+  }
+  function onDockEnd(e: GestureResponderEvent, fallbackTab?: string, cancelled = false) {
+    const g = dockScrub;
+    if (!g || g.id !== e.identifier) return;
+    const wasMoved = g.moved;
+    dockScrub = null;
+    dockScrubbing = false;
+    if (wasMoved) {
+      const w = untracked(dockW);
+      if (w > 12) {
+        const slotW = (w - 12) / tabs.length;
+        pillAnim?.stop();
+        pillAnim = springTo(pillX, untracked(activeIdx) * slotW, SPRINGS.spatialPill);
+      }
+      return;
+    }
+    if (!cancelled && fallbackTab) tab(fallbackTab);
+  }
 
   cleanup(() => {
     pillAnim?.stop();
-    shellEnterRun?.stop();
     pageRunX?.stop();
     pageRunScale?.stop();
     pageRunOp?.stop();
@@ -704,16 +789,20 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; onRe
 
   return (
     <View
-      testID={"page-" + r()}
+      testID={p.isPlayer() ? undefined : "page-" + r()}
+      onLayout={({ bounds }) => {
+        if (Math.abs(bounds.size.width - untracked(shellW)) > 0.5) shellW.set(bounds.size.width);
+      }}
       style={{
         flex: 1,
         backgroundColor: dark,
         paddingBottom: kb(),
-        opacity: shellOp,
+        pointerEvents: p.isPlayer() ? "none" : "auto",
         transform: [{ translateY: shellY }, { scale: shellScale }],
       }}
     >
-      <View style={{ ...row, paddingTop: Math.max(12, insets().top + 10), paddingBottom: 8, marginHorizontal: 20, gap: 8, opacity: pageOp }}>
+      {/* Anchored top header — stays rock-steady during page transitions */}
+      <View style={{ ...row, paddingTop: Math.max(12, insets().top + 10), paddingBottom: 8, marginHorizontal: 20, gap: 8 }}>
         {r() === "home" ? (
           <Text testID="page-title" role="header" style={{ color: colors.paperBright, fontSize: 26, fontWeight: "600", letterSpacing: 0.5 }}>
             {meta()[0]}
@@ -724,11 +813,41 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; onRe
         <Text style={{ color: "#686E78", fontSize: 10.5, letterSpacing: 1.8, fontFamily: "monospace" }}>INTERLUDE</Text>
       </View>
 
-      <View style={{ flex: 1, opacity: pageOp, transform: [{ translateX: pageX }, { scale: pageScale }] }}>
-        {searchPage() ? <SearchPane /> : <PageScroll offsets={p.offsets} onClearCache={p.onClearCache} onRecoverPrefs={p.onRecoverPrefs} />}
+      <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, opacity: pageOp, transform: [{ translateX: pageX }, { scale: pageScale }] }}>
+          {searchPage() ? <SearchPane s={s} /> : <PageScroll s={s} offsets={p.offsets} onClearCache={p.onClearCache} onRecoverPrefs={p.onRecoverPrefs} />}
+        </View>
+        {s().canBack && !p.isPlayer() && !reduceMotion() && (
+          <View
+            onStartShouldSetResponder={() => true}
+            onResponderGrant={(e) => onEdgeGrant(e, 1)}
+            onResponderMove={onEdgeMove}
+            onResponderRelease={(e) => onEdgeEnd(e, false)}
+            onResponderTerminate={(e) => onEdgeEnd(e, true)}
+            style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 22 }}
+          />
+        )}
+        {s().canBack && !!s().leftHand && !p.isPlayer() && !reduceMotion() && (
+          <View
+            onStartShouldSetResponder={() => true}
+            onResponderGrant={(e) => onEdgeGrant(e, -1)}
+            onResponderMove={onEdgeMove}
+            onResponderRelease={(e) => onEdgeEnd(e, false)}
+            onResponderTerminate={(e) => onEdgeEnd(e, true)}
+            style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 22 }}
+          />
+        )}
       </View>
 
-      {kb() <= 0 && <MiniPlayer s={s()} accent={col()} />}
+      {kb() <= 0 && (
+        <MiniPlayer
+          s={s()}
+          accent={col()}
+          onPlayerDragStart={p.onPlayerDragStart}
+          onPlayerDragMove={p.onPlayerDragMove}
+          onPlayerDragEnd={p.onPlayerDragEnd}
+        />
+      )}
       {kb() <= 0 && (
         <View
           onLayout={({ bounds }) => {
@@ -772,6 +891,11 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; onRe
                 accessibilityLabel={label}
                 accessibilityState={{ selected: on }}
                 onPress={() => tab(id)}
+                onStartShouldSetResponder={() => true}
+                onResponderGrant={onDockGrant}
+                onResponderMove={onDockMove}
+                onResponderRelease={(e) => onDockEnd(e, id, false)}
+                onResponderTerminate={(e) => onDockEnd(e, id, true)}
                 style={{
                   flex: 1,
                   alignItems: "center",
@@ -791,22 +915,104 @@ function Shell(p: { offsets: Map<string, number>; onClearCache: () => void; onRe
           })}
         </View>
       )}
+      <View style={{ ...fill, backgroundColor: "#000000", opacity: shellDimOp, pointerEvents: "none" }} />
     </View>
   );
 }
 
 function App() {
   const screen = computed(() => readScreen());
-  const offsets = new Map<string, number>();
-  const isPlayer = computed(() => screen().route === "player");
-  let returnedFromPlayer = false;
-  let prevIsPlayer = untracked(isPlayer);
-  effect(() => {
-    const now = isPlayer();
-    if (prevIsPlayer && !now) returnedFromPlayer = true;
-    else if (now) returnedFromPlayer = false;
-    prevIsPlayer = now;
+  let lastShellScreen = untracked(screen);
+  const shellScreen = computed(() => {
+    const cur = screen();
+    if (cur.route !== "player") lastShellScreen = cur;
+    return cur.route === "player" ? lastShellScreen : cur;
   });
+  const offsets = new Map<string, number>();
+  const isPlayer = computed(() => {
+    const cur = screen();
+    if (cur.route !== "player") lastShellScreen = cur;
+    return cur.route === "player";
+  });
+  const shellMounted = signal(!untracked(isPlayer));
+  const playerMounted = signal(untracked(isPlayer));
+  const playerAnim = createAnimatedValue(untracked(isPlayer) ? 1 : 0);
+  const playerY = playerAnim.interpolate({ inputRange: [0, 1], outputRange: [860, 0], extrapolate: "clamp" });
+  const playerOp = playerAnim.interpolate({ inputRange: [0, 0.04, 1], outputRange: [0, 1, 1], extrapolate: "clamp" });
+  let playerRun: CompositeAnimation | null = null;
+  let playerSeq = 0;
+  let playerDragging = false;
+
+  effect(() => {
+    const open = isPlayer();
+    if (playerDragging) return;
+    const seq = ++playerSeq;
+    playerRun?.stop();
+    playerRun = null;
+    if (reduceMotion()) {
+      playerMounted.set(open);
+      shellMounted.set(!open);
+      playerAnim.set(open ? 1 : 0);
+      return;
+    }
+    if (open) {
+      playerMounted.set(true);
+      playerRun = springTo(playerAnim, 1, SPRINGS.spatialSheet, (ok) => {
+        if (ok && playerSeq === seq && untracked(isPlayer) && !playerDragging) shellMounted.set(false);
+      });
+      return;
+    }
+    shellMounted.set(true);
+    if (!untracked(playerMounted)) return;
+    playerRun = springTo(playerAnim, 0, SPRINGS.spatialSheet, (ok) => {
+      if (ok && playerSeq === seq && !untracked(isPlayer)) playerMounted.set(false);
+    });
+  });
+
+  const onPlayerDragStart = () => {
+    playerDragging = true;
+    playerRun?.stop();
+    playerRun = null;
+    if (!untracked(shellMounted)) shellMounted.set(true);
+    if (!untracked(playerMounted)) playerMounted.set(true);
+  };
+  const onPlayerDragMove = (progress: number) => {
+    playerAnim.set(Math.max(0, Math.min(1, progress)));
+  };
+  const onMiniDragEnd = (shouldOpen: boolean) => {
+    playerDragging = false;
+    if (shouldOpen) {
+      nav("player");
+      const seq = ++playerSeq;
+      playerRun?.stop();
+      playerRun = springTo(playerAnim, 1, SPRINGS.spatialSheet, (ok) => {
+        if (ok && playerSeq === seq && untracked(isPlayer) && !playerDragging) shellMounted.set(false);
+      });
+      return;
+    }
+    const seq = ++playerSeq;
+    playerRun?.stop();
+    playerRun = springTo(playerAnim, 0, SPRINGS.spatialSheet, (ok) => {
+      if (ok && playerSeq === seq && !untracked(isPlayer)) playerMounted.set(false);
+    });
+  };
+  const onPlayerDismissEnd = (shouldDismiss: boolean) => {
+    playerDragging = false;
+    if (shouldDismiss) {
+      back();
+      const seq = ++playerSeq;
+      playerRun?.stop();
+      playerRun = springTo(playerAnim, 0, SPRINGS.spatialSheet, (ok) => {
+        if (ok && playerSeq === seq && !untracked(isPlayer)) playerMounted.set(false);
+      });
+      return;
+    }
+    const seq = ++playerSeq;
+    playerRun?.stop();
+    playerRun = springTo(playerAnim, 1, SPRINGS.spatialSheet, (ok) => {
+      if (ok && playerSeq === seq && untracked(isPlayer) && !playerDragging) shellMounted.set(false);
+    });
+  };
 
   const sheetMounted = signal("");
   const sheetAnim = createAnimatedValue(0);
@@ -826,11 +1032,11 @@ function App() {
       const prev = untracked(sheetMounted);
       sheetMounted.set(next);
       if (prev && prev !== next) sheetAnim.set(0.72);
-      sheetRun = springTo(sheetAnim, 1, SPRINGS.sheet);
+      sheetRun = springTo(sheetAnim, 1, SPRINGS.spatialSheet);
       return;
     }
     if (!untracked(sheetMounted)) return;
-    sheetRun = timingTo(sheetAnim, 0, 175, (ok) => {
+    sheetRun = timingTo(sheetAnim, 0, EFFECTS.default, (ok) => {
       if (ok && sheetSeq === seq && !(untracked(() => screen().sheet) || "")) sheetMounted.set("");
     });
   });
@@ -856,11 +1062,12 @@ function App() {
       return;
     }
     if (!untracked(confirmMounted)) return;
-    confirmRun = timingTo(confirmAnim, 0, 150, (ok) => {
+    confirmRun = timingTo(confirmAnim, 0, EFFECTS.fast, (ok) => {
       if (ok && confirmSeq === seq && !untracked(confirmKind)) confirmMounted.set("");
     });
   });
   cleanup(() => {
+    playerRun?.stop();
     sheetRun?.stop();
     confirmRun?.stop();
   });
@@ -870,20 +1077,39 @@ function App() {
 
   return (
     <View style={{ flex: 1, alignItems: "center", backgroundColor: dark }}>
-      <View style={{ flex: 1, width: "100%", maxWidth: 550 }}>
-        {isPlayer() ? (
-          <NativePlayer
-            theme={screen().theme || "sun"}
-            hasFeedback={!!screen().feedback}
-            leftHand={!!screen().leftHand}
-          />
-        ) : (
+      <View style={{ flex: 1, width: "100%", maxWidth: 550, overflow: "hidden" }}>
+        {shellMounted() && (
           <Shell
+            screen={shellScreen}
             offsets={offsets}
             onClearCache={() => confirmKind.set("cache")}
             onRecoverPrefs={() => confirmKind.set("prefs-recover")}
-            fromPlayer={returnedFromPlayer}
+            playerAnim={playerAnim}
+            isPlayer={isPlayer}
+            onPlayerDragStart={onPlayerDragStart}
+            onPlayerDragMove={onPlayerDragMove}
+            onPlayerDragEnd={onMiniDragEnd}
           />
+        )}
+        {playerMounted() && (
+          <View
+            style={{
+              ...fill,
+              opacity: playerOp,
+              pointerEvents: isPlayer() ? "auto" : "none",
+              transform: [{ translateY: playerY }],
+            }}
+          >
+            <NativePlayer
+              theme={screen().theme || "sun"}
+              hasFeedback={!!screen().feedback}
+              leftHand={!!screen().leftHand}
+              open={isPlayer()}
+              onDragStart={onPlayerDragStart}
+              onDragMove={onPlayerDragMove}
+              onDragEnd={onPlayerDismissEnd}
+            />
+          </View>
         )}
         {!!sheetMounted() && (
           <SheetOverlay
